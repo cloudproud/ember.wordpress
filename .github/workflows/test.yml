@@ -1,0 +1,51 @@
+name: WordPress
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'wordpress:6.8-php8.2-apache', multisite: 1}
+          - {image: 'wordpress:php8.3-apache', extras: 1}
+          - {image: 'wordpress:php8.4-fpm', sensor: prepend}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r tests/requirements.txt
+      - run: make test
+        env:
+          WP_IMAGE: ${{ matrix.image }}
+          MULTISITE: ${{ matrix.multisite }}
+          EXTRAS: ${{ matrix.extras }}
+          SENSOR: ${{ matrix.sensor }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.extras == 1
+        with:
+          name: plugin
+          path: dist/ember-wordpress.zip
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: plugin}
+      - run: |
+          version=$(unzip -p ember-wordpress.zip ember-wordpress/ember-wordpress.php | awk '/^ \* Version:/ {print $3}')
+          test "v$version" = "$GITHUB_REF_NAME"
+          sha256sum ember-wordpress.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Ember for WordPress $GITHUB_REF_NAME" --generate-notes ember-wordpress.zip SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}

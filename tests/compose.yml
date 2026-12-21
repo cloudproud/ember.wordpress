@@ -1,0 +1,57 @@
+x-wordpress: &wordpress
+  WORDPRESS_DB_HOST: db:3306
+  WORDPRESS_DB_NAME: wordpress
+  WORDPRESS_DB_USER: wordpress
+  WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:?}
+  WORDPRESS_CONFIG_EXTRA: |
+    define('DISABLE_WP_CRON', true);
+    define('WP_HTTP_BLOCK_EXTERNAL', true);
+    define('WP_ACCESSIBLE_HOSTS', 'web');
+    define('AUTOMATIC_UPDATER_DISABLED', true);
+    define('WP_ENVIRONMENT_TYPE', 'local');
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD:?}
+      MARIADB_RANDOM_ROOT_PASSWORD: '1'
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 1s
+      retries: 45
+    tmpfs: [/var/lib/mysql]
+  wp:
+    image: ${WP_IMAGE:-wordpress:php8.3-apache}
+    environment: *wordpress
+    volumes:
+      - site:/var/www/html
+      - ${RUN_DIR}:/run/ember:ro
+      - ${RUN_DIR}/test.ini:/usr/local/etc/php/conf.d/zz-test.ini:ro
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, 'test -s wp-config.php && test -s wp-settings.php']
+      interval: 1s
+      retries: 45
+  cli:
+    image: wordpress:cli
+    user: '33:33'
+    environment: *wordpress
+    volumes:
+      - site:/var/www/html
+      - ../dist:/artifacts:ro
+      - ${RUN_DIR}:/run/ember:ro
+      - .:/fixtures:ro
+    entrypoint: [wp, --no-color]
+    profiles: [tools]
+  web:
+    image: nginx:alpine
+    volumes:
+      - site:/var/www/html:ro
+      - ${RUN_DIR}/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      wp: {condition: service_healthy}
+volumes:
+  site:

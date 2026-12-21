@@ -1,0 +1,198 @@
+"""Exercise the installed ZIP and decode actual SDK submissions, using only synthetic site data."""
+import json
+import os
+import re
+import socket
+import statistics
+import sys
+import threading
+import time
+from collections import defaultdict
+from pathlib import Path
+from queue import Queue
+
+import requests
+from google.protobuf.empty_pb2 import Empty
+from google.protobuf.unknown_fields import UnknownFieldSet
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+
+run = Path(os.environ['RUN_DIR'])
+url = os.environ['URL']
+mode = sys.argv[1]
+ready = threading.Event()
+session = requests.Session()
+session.trust_env = False
+queue = Queue()
+address = str(run / 'ember.sock')
+
+
+def receive():
+    Path(address).unlink(missing_ok=True)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.bind(address)
+    os.chmod(address, 0o666)
+    ready.set()
+    while True:
+        queue.put(sock.recv(196609))
+
+
+# Decode just the envelope fields under test; OTLP itself uses the standard generated types.
+def fields(data):
+    result = defaultdict(list)
+    for field in UnknownFieldSet(Empty.FromString(data)):
+        result[field.field_number].append(field.data)
+    return result
+
+
+def request(path, data=None, expected=200):
+    response = session.request('POST' if data is not None else 'GET', url + path, data=data,
+                               timeout=15, allow_redirects=False)
+    assert response.status_code in (expected if isinstance(expected, tuple) else (expected,)), (path, response.status_code)
+    assert not re.search(rb'<b>(?:Fatal error|Warning|Deprecated|Notice)</b>', response.content), path
+    return response
+
+
+def trace(path, route=None, data=None, expected=200, required=()):
+    response = request(path, data, expected)
+    events, spans, signals = [], [], []
+    while True:
+        raw = queue.get(timeout=3)
+        assert raw[0] == 1 and len(raw) <= 196608
+        packet = fields(raw[1:])
+        if 3 in packet:
+            signal = fields(packet[3][0])
+            signals.append(signal)
+            if signal[1] == [2]:
+                break
+        if 1 in packet:
+            event = fields(packet[1][0])
+            if event[6] == [b'http']:
+                events.append(event)
+        if 4 in packet:
+            export = ExportTraceServiceRequest.FromString(packet[4][0])
+            for resource in export.resource_spans:
+                for scope in resource.scope_spans:
+                    spans.extend(scope.spans)
+    assert len(events) == 1 and [s[1][0] for s in signals].count(1) == 1, path
+    event = events[0]
+    key = event[12][0]
+    assert all(s[2] == [key] for s in signals), path
+    assert any(s[1] == [3] and s[3][0] > 0 and s[4] == [b'db:3306'] for s in signals), 'missing DB binding'
+    roots = [s for s in spans if s.kind == 2]
+    assert len(roots) == 1 and len(spans) <= 64, (path, len(roots), len(spans))
+    root = roots[0]
+    assert root.trace_id.hex().encode() == key and not root.parent_span_id
+    assert all(s.trace_id == root.trace_id and (s is root or s.parent_span_id == root.span_id) for s in spans)
+    assert all(s.end_time_unix_nano >= s.start_time_unix_nano > 0 for s in spans)
+    attrs = {a.key: a.value.string_value for a in root.attributes}
+    assert attrs['http.request.method'] == response.request.method
+    if route:
+        assert attrs['http.route'] == route, (path, attrs['http.route'])
+    names = {s.name for s in spans}
+    assert set(required) <= names, (path, set(required) - names, names)
+    assert not any(b'private-example' in s.SerializeToString() for s in spans)
+    assert key not in response.content and key.decode() not in str(response.headers)
+    return response, event, spans
+
+
+def bench():
+    timings, peaks = [], []
+    for _ in range(13):
+        start = time.perf_counter_ns()
+        peaks.append(int(request('/?fixture=bench').text))
+        timings.append((time.perf_counter_ns() - start) / 1e6)
+    print(mode, 'median of 10 warm requests: %.2f ms, %d peak PHP bytes' % (
+        statistics.median(timings[3:]), statistics.median(peaks[3:])), flush=True)
+
+
+def login():
+    trace('/wp-login.php', '/wp-login.php')
+    return trace('/wp-login.php', '/wp-login.php', {'log': 'operator', 'pwd': os.environ['WP_PASSWORD'],
+                 'wp-submit': 'Log In', 'testcookie': '1'}, 302, ['wordpress.login.success'])
+
+
+def signature(response):
+    return [response.status_code, response.headers['Content-Type'], response.headers['X-Example'], response.text]
+
+
+baseline = run / 'baseline.json'
+if mode == 'baseline':
+    bench()
+    baseline.write_text(json.dumps(signature(request('/?fixture=baseline', expected=202))))
+    sys.exit()
+
+if mode == 'active':
+    # Missing and saturated agent sockets must not change response content, headers or status.
+    expected = json.loads(baseline.read_text())
+    assert signature(request('/?fixture=baseline', expected=202)) == expected
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as full:
+        full.bind(address)
+        os.chmod(address, 0o666)
+        full.setblocking(False)
+        try:
+            while True:
+                full.sendto(b'full', address)
+        except BlockingIOError:
+            pass
+        assert signature(request('/?fixture=baseline', expected=202)) == expected
+
+threading.Thread(target=receive, daemon=True).start()
+assert ready.wait(2)
+
+if mode == 'active':
+    response, event, spans = trace('/?fixture=baseline', expected=202)
+    assert signature(response) == expected
+    trace('/', '/', required=['wordpress.main_query', 'wordpress.template'])
+    trace('/?s=private-example', '/search')
+    trace('/?rest_route=/wp/v2/posts/1', '/wp-json/wp/v2/posts/{id}', expected=(200, 404), required=['wordpress.rest.callback'])
+    trace('/?rest_route=/private-example/98765', '/wp-json/{route}', expected=404)
+    trace('/wp-admin/admin-ajax.php', '/wp-admin/admin-ajax.php', expected=400, required=['wordpress.ajax'])
+    trace('/wp-cron.php', '/wp-cron.php', required=['wordpress.cron'])
+    _, _, spans = trace('/?fixture=failure', expected=503)
+    assert next(s for s in spans if s.kind == 2).status.code == 2
+    _, _, spans = trace('/?fixture=limit')
+    assert len(spans) == 64
+    _, _, spans = trace('/?fixture=nested', required=['wordpress.http'])
+    outbound = [s for s in spans if s.kind == 3]
+    assert len(outbound) == 1 and outbound[0].status.code == 0
+    _, event, spans = trace('/wp-login.php', '/wp-login.php', {'log': 'private-example', 'pwd': 'private-example'},
+                            required=['wordpress.login.failed'])
+    assert not event[11] and not any(fields(part)[5] for part in event[9] if fields(part)[1] == [b'body'])
+    assert any(s.name == 'wordpress.login.failed' and s.status.code == 2 for s in spans)
+    _, event, _ = login()
+    assert not event[11]
+    page = '/wp-admin/options-general.php?page=ember-wordpress'
+    response, _, _ = trace(page, '/wp-admin/options-general.php', required=['wordpress.admin'])
+    nonces = re.findall(r'name="_wpnonce" value="([^"]+)"', response.text)
+    assert len(nonces) == 2
+    response, _, _ = trace(page, data={'_wpnonce': nonces[0], 'ember_probe': '1'}, required=['wordpress.connection.test'])
+    assert 'accepted a test span locally' in response.text
+    trace('/wp-admin/options.php', data={'option_page': 'ember-wordpress', 'action': 'update', '_wpnonce': nonces[1],
+          '_wp_http_referer': page, 'ember_wordpress[enabled]': '1', 'ember_wordpress[principal]': '1'}, expected=302)
+    _, event, spans = trace('/?fixture=nested')
+    assert event[11] == [b'wp:user:1'] and not any(s.kind == 3 for s in spans)
+    if os.getenv('MULTISITE') == '1':
+        _, event, _ = trace('/second/', '/')
+        assert not event[11], 'network activation must preserve per-site settings'
+    session.cookies.clear()
+    bench()
+elif mode == 'commerce':
+    catalog = json.loads((run / 'catalog.json').read_text())
+    product = catalog['product']
+    trace(f'/?post_type=product&p={product}', '/product/{slug}', expected=(200, 301))
+    trace(f'/?page_id={catalog["cart"]}', '/cart', expected=(200, 301))
+    trace(f'/?page_id={catalog["checkout"]}', '/checkout', expected=(200, 301, 302))
+    trace('/?rest_route=/wc/store/v1/cart', '/wp-json/wc/store/v1/cart')
+    trace('/?wc-ajax=add_to_cart', '/cart', {'product_id': product, 'quantity': 1}, required=['woocommerce.cart.add'])
+    login()
+    nonce, _, _ = trace('/?fixture=nonce')
+    response, _, _ = trace('/?fixture=commerce', data={'_wpnonce': nonce.text}, required=[
+        'woocommerce.order.save', 'woocommerce.order.create', 'woocommerce.order.status_changed',
+        'woocommerce.payment.complete', 'woocommerce.refund.start', 'woocommerce.order.refunded'])
+    assert response.text == 'refunded'
+elif mode == 'cache':
+    first = request('/')
+    second = request('/')
+    assert 'WP-Super-Cache' in second.text or 'WP-Super-Cache' in str(second.headers), 'cache did not serve a page'
+    assert first.status_code == second.status_code and '<title>' in second.text
+print('Passed:', mode, os.environ['WP_IMAGE'], os.getenv('SENSOR') or 'SDK')

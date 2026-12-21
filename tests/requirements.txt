@@ -1,0 +1,2 @@
+opentelemetry-proto==1.38.0
+requests==2.34.2
