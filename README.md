@@ -13,7 +13,8 @@ Do not publish this private distribution to WordPress.org.
    activate it and open the main site's settings as a network administrator. One connection and one job
    serve the deployment. Capture preferences remain per site.
 3. Open **Settings → Ember** over HTTPS. Enter the Ember service name and a connection key scoped to that
-   service. Leave **WP-Cron (automatic)** selected and click **Connect**. Use an enrollment key, not a
+   service. The key specifies the edge API, by default `https://edge.lab.ember.cloudproud.io` for new keys.
+   Leave **WP-Cron (automatic)** selected and click **Connect**. Use an enrollment key, not a
    federated token file. Sites with a [host-managed sender](#host-managed-senders) can skip this step.
 4. Visit a page. **Test connection** queues a local test span; it does not contact Ember. After the first
    scheduled run, look for a batch acknowledgement in **Settings → Ember** or **Tools → Site Health**.
