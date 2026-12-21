@@ -32,6 +32,10 @@ account's home directory, outside the web root. The key is a private file (0600)
 queue. WordPress stores only connection metadata, not the credential. Exclude the directory from backups.
 If neither parent is safe and writable, ask the host to create a private local directory (0700) owned by
 the PHP account and set `define('EMBER_PRIVATE_DIR', '/absolute/private/path');` in `wp-config.php`.
+To deliver to a different edge API than the one in the connection key, set
+`define('EMBER_API_URL', 'https://edge.example.com');` in `wp-config.php`. It follows the key URL's rules
+(http or https; plain HTTP only for loopback) and applies to WP-Cron and the external scheduler command.
+An invalid URL stops the worker; Site Health shows the edge API in use. Leave it unset to use the key's URL.
 Never use an uploads directory or network filesystem. WP-Cron runs as WordPress: plugins and other sites
 sharing the account can access its files. Use a host-managed agent instead on untrusted accounts.
 

@@ -70,6 +70,19 @@ final class Delivery
     /** @return array{string,string,string} Site Health status, label and explanation. */
     public function status(bool $enabled, bool $probe): array
     {
+        [$status, $label, $message] = $this->check($enabled, $probe);
+        if (!$this->host && $this->connection) {
+            $url = Connection::apiUrl();
+            $message .= ' ' . ($url !== ''
+                /* translators: %s: edge API URL from EMBER_API_URL. */
+                ? sprintf(__('Delivery uses the edge API at %s (EMBER_API_URL).', 'ember-wordpress'), $url)
+                : __('Delivery uses the edge API in the connection key.', 'ember-wordpress'));
+        }
+        return [$status, $label, $message];
+    }
+
+    private function check(bool $enabled, bool $probe): array
+    {
         if (!$enabled) {
             return ['good', __('WordPress tracing is off', 'ember-wordpress'),
                 __('Enable tracing in Settings → Ember to run a connection test. Server sensors run independently.', 'ember-wordpress')];

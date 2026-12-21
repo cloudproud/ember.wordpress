@@ -18,6 +18,9 @@ final class Plugin
         });
         try {
             $config = Config::fromIni();
+            if (Connection::apiUrl() !== '') {
+                $config->apiUrl = Connection::apiUrl();
+            }
             $host = Connection::hostConfigured($config);
             Scheduler::register($file, $host);
             if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' || !isset($_SERVER['REQUEST_METHOD'])) {

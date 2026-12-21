@@ -26,6 +26,12 @@ final class Connection
             || defined('EMBER_PHP_QUEUE') || (string) get_cfg_var('ember.socket') !== '';
     }
 
+    /** The wp-config.php override of the edge API URL in the connection key, or '' for the key's URL. */
+    public static function apiUrl(): string
+    {
+        return defined('EMBER_API_URL') && is_string(EMBER_API_URL) ? trim(EMBER_API_URL) : '';
+    }
+
     public static function canManage(): bool
     {
         return current_user_can('manage_options') && (!is_multisite()
@@ -111,6 +117,9 @@ final class Connection
     {
         $args = [dirname(__DIR__) . '/vendor/bin/ember-php', 'drain', Storage::queue($connection['id']),
             Storage::keyFile($connection['id']), $connection['service']];
+        if (self::apiUrl() !== '') {
+            $args[] = self::apiUrl();
+        }
         return 'php ' . implode(' ', array_map('escapeshellarg', $args));
     }
 }

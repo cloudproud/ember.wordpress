@@ -80,7 +80,7 @@ final class Scheduler
         }
         try {
             $id = $connection['id'];
-            $worker = new Worker(Storage::queue($id), Storage::keyFile($id), $connection['service']);
+            $worker = new Worker(Storage::queue($id), Storage::keyFile($id), $connection['service'], apiUrl: Connection::apiUrl());
             $report = $worker->runOnce();
             if ($report['reason'] === 'ok' && !$report['dropped']) {
                 delete_site_option(self::FAILURE);
