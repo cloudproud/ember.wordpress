@@ -16,25 +16,34 @@ final class Plugin
         register_activation_hook($file, static function (): void {
             add_option(self::OPTION, self::DEFAULTS);
         });
-        if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' || !isset($_SERVER['REQUEST_METHOD'])) {
-            return;
-        }
-
-        $settings = (array) get_option(self::OPTION, self::DEFAULTS) + self::DEFAULTS;
-        $delivery = new Delivery();
-        if (is_admin()) {
-            Admin::register($file, $settings, $delivery);
-        }
-        if (!$settings['enabled']) {
-            return;
-        }
-
         try {
+            $config = Config::fromIni();
+            $host = Connection::hostConfigured($config);
+            Scheduler::register($file, $host);
+            if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' || !isset($_SERVER['REQUEST_METHOD'])) {
+                return;
+            }
+
+            $connection = Connection::current();
+            $settings = (array) get_option(self::OPTION, self::DEFAULTS) + self::DEFAULTS;
+            $delivery = new Delivery($host, $connection);
+            if (is_admin()) {
+                Admin::register($file, $settings, $delivery);
+                add_action('admin_post_ember_connection', static fn() => Connection::handle($host));
+                // Never capture the connection form, even when the submitted key is invalid.
+                if (basename($_SERVER['SCRIPT_NAME'] ?? '') === 'admin-post.php'
+                    && ($_REQUEST['action'] ?? '') === 'ember_connection') {
+                    return;
+                }
+            }
+            if (!$settings['enabled'] || (!$host && $connection && wp_doing_cron())) {
+                return;
+            }
+
             $client = Client::current();
             $preloaded = $client !== null;
             $extension = extension_loaded('ember');
             if ($client === null) {
-                $config = Config::fromIni();
                 // A prepended client or extension owns its own capture policy.
                 $config->captureLimit = 0;
                 $config->service = 'wordpress';

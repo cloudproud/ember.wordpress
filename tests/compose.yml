@@ -29,6 +29,7 @@ services:
     image: ${WP_IMAGE:-wordpress:php8.3-apache}
     environment: *wordpress
     volumes:
+      - private:/var/www
       - site:/var/www/html
       - ${RUN_DIR}:/run/ember:ro
       - ${RUN_DIR}/test.ini:/usr/local/etc/php/conf.d/zz-test.ini:ro
@@ -43,6 +44,7 @@ services:
     user: '33:33'
     environment: *wordpress
     volumes:
+      - private:/var/www
       - site:/var/www/html
       - ../dist:/artifacts:ro
       - ${RUN_DIR}:/run/ember:ro
@@ -58,4 +60,5 @@ services:
     depends_on:
       wp: {condition: service_healthy}
 volumes:
+  private:
   site:

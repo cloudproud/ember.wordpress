@@ -2,6 +2,11 @@
 
 defined('WP_UNINSTALL_PLUGIN') || exit;
 
+require_once __DIR__ . '/vendor/autoload.php';
+if (!\Cloudproud\EmberWordPress\Connection::disconnect()) {
+    wp_die(esc_html__('Ember could not finish removing private storage. Revoke the connection key and remove the private Ember directory before retrying.', 'ember-wordpress'));
+}
+
 if (is_multisite()) {
     $offset = 0;
     do {

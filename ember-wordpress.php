@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Ember for WordPress
  * Plugin URI: https://github.com/cloudproud/ember.wordpress
- * Description: Capture HTTP activity and WordPress and WooCommerce traces with a scheduled PHP worker or a host-managed Ember sender. Configure capture in Settings → Ember.
- * Version: 0.2.0
+ * Description: Connect in Settings → Ember to capture HTTP activity and WordPress and WooCommerce traces. Deliver with WP-Cron or a host-managed sender.
+ * Version: 0.3.0
  * Requires at least: 6.8
  * Requires PHP: 8.2
  * Author: Cloudproud

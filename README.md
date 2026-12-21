@@ -9,53 +9,46 @@ Do not publish this private distribution to WordPress.org.
 
 1. Download **[ember-wordpress.zip](https://github.com/cloudproud/ember.wordpress/releases/latest/download/ember-wordpress.zip)**
    and `SHA256SUMS` from the same release. Verify `sha256sum -c SHA256SUMS`. Do not use the GitHub source ZIP.
-2. In **Plugins → Add Plugin → Upload Plugin**, install the ZIP. Before activating, set up the
-   [scheduled PHP worker](#shared-hosting-scheduled-php-worker) or use a [host-managed sender](#host-managed-senders).
-3. Activate the plugin to start capture.
-   On multisite, network activation covers every site; **Settings → Ember** is per site. Use one service per
-   PHP deployment, not per multisite blog. CLI commands are not traced by the plugin.
-4. In **Settings → Ember**, choose instrumentation and **Test connection**. **Tools → Site Health** runs
-   the same local check. A successful test means the local sender accepted a span, not that Ember stored it.
-   Visit a page and check the service's recent requests and traces in Ember.
-5. For updates, upload the next release ZIP and choose **Replace current with uploaded**. Deactivate to stop
-   plugin instrumentation. Deletion removes the plugin options, not independent sensors or stored evidence.
+2. In **Plugins → Add Plugin → Upload Plugin**, install and activate the ZIP. On multisite, network
+   activate it and open the main site's settings as a network administrator. One connection and one job
+   serve the deployment. Capture preferences remain per site.
+3. Open **Settings → Ember** over HTTPS. Enter the Ember service name and a connection key scoped to that
+   service. Leave **WP-Cron (automatic)** selected and click **Connect**. Use an enrollment key, not a
+   federated token file. Sites with a [host-managed sender](#host-managed-senders) can skip this step.
+4. Visit a page. **Test connection** queues a local test span; it does not contact Ember. After the first
+   scheduled run, look for a batch acknowledgement in **Settings → Ember** or **Tools → Site Health**.
+   Confirm that requests and traces appear under the service in Ember. A prepared queue alone does not
+   prove that the platform accepted the key.
 
-### Shared hosting: scheduled PHP worker
+### Automatic delivery on shared hosting
 
-For low-volume sites on a trusted account. You need private **local** storage outside the web root,
-access to `wp-config.php`, and a hosting panel that can schedule PHP CLI commands with arguments.
-Web PHP needs Sodium. CLI PHP also needs curl, OpenSSL, mbstring and ctype. The ZIP includes phpseclib for
-PHP 8.2–8.4. Use the same dedicated account for PHP, preparation and scheduled jobs. Plugins and sites
-running as that account are **not isolated**. Use a host-managed sender if you cannot trust them all.
+Use a trusted account with local storage and 64-bit PHP 8.2+ with Sodium, curl, OpenSSL, mbstring and
+ctype. The ZIP includes phpseclib for PHP 8.2–8.4. No shell, hosting-panel job or `wp-config.php` edit is
+needed on compatible hosts. The plugin checks requirements before accepting a key. HTTP setup is only
+available for a local development environment.
 
-1. In the hosting file manager, create an empty private directory with permissions `0700`. Put the
-   service-scoped Ember connection key in a separate file with permissions `0600`. Keep both outside
-   the web root and backups. Never paste the connection key into WordPress, job arguments or site options.
-2. Run this once as a hosting-panel job. Replace the paths and `shop` (your Ember service node) throughout.
-   Use the host’s PHP CLI path. Wait for `Queue ready.` and remove the one-time job.
+The plugin creates a random `.ember-…` directory (0700) in the parent of the document root or the hosting
+account's home directory, outside the web root. The key is a private file (0600) next to an encrypted
+queue. WordPress stores only connection metadata, not the credential. Exclude the directory from backups.
+If neither parent is safe and writable, ask the host to create a private local directory (0700) owned by
+the PHP account and set `define('EMBER_PRIVATE_DIR', '/absolute/private/path');` in `wp-config.php`.
+Never use an uploads directory or network filesystem. WP-Cron runs as WordPress: plugins and other sites
+sharing the account can access its files. Use a host-managed agent instead on untrusted accounts.
 
-   ```sh
-   php /home/site/public_html/wp-content/plugins/ember-wordpress/vendor/bin/ember-php prepare /home/site/ember/queue /home/site/ember/shop.key shop
-   ```
+WP-Cron schedules the first drain after 30 seconds, then every five minutes. It depends on visits that reach
+WordPress. A separate cron request runs the worker, not the visitor's request. When using the managed
+queue, the plugin skips cron traffic and the connection form. No credentials enter scheduled event arguments.
+A quiet or fully cached site can miss the 15-minute delivery window. Site Health warns about disabled or
+overdue cron, failed delivery, an aging backlog and queues at least three quarters full.
 
-3. In `wp-config.php`, before WordPress loads, set **only the queue directory**. Use its absolute path,
-   without symlinks or a trailing slash. The worker manages the queue public key.
+### External scheduler
 
-   ```php
-   define('EMBER_PHP_QUEUE', '/home/site/ember/queue');
-   ```
-
-4. Schedule this command every five minutes. It runs outside WordPress, even when nobody visits.
-   Do not call it from a web request or a WordPress shutdown hook.
-
-   ```sh
-   php /home/site/public_html/wp-content/plugins/ember-wordpress/vendor/bin/ember-php drain /home/site/ember/queue /home/site/ember/shop.key shop
-   ```
-
-5. Activate and use **Settings → Ember → Test connection**. A local test queues a span, not a network
-   request. Check the last batch acknowledgement after the next drain. The job reports `accepted`, `dropped`,
-   `reason` and `lastSuccess` (Unix seconds). An empty queue needs no enrollment. An unavailable status
-   can also mean the worker is busy. Check the job output if the timestamp stays missing or old during traffic.
+Choose **External scheduler** under **Settings → Ember** when visits are infrequent, loopbacks are blocked
+or alternate WP-Cron is in use. Save delivery and copy the displayed command into a hosting-panel job
+every five minutes, as the same account that serves the site. Adjust the `php` executable if needed. The
+plugin removes its recurring event; switching back to WP-Cron restores it. Delete the external job yourself
+when switching back. An empty queue needs no enrollment. The worker reports `accepted`, `dropped`, `reason`
+and `lastSuccess` (Unix seconds). If a check overlaps a drain, the acknowledgement may be temporarily unavailable.
 
 Each HTTP event, trace export and database binding uses a separate encrypted slot. Requests never wait for
 network delivery or a lock, but local file operations still cost time. Do not use network mounts.
@@ -64,10 +57,11 @@ Each run attempts up to 64 submissions or 1 MiB, not 64 page views. The 256-slot
 than 15 minutes; ciphertext remains if scheduling stops. Delayed or split deliveries may miss live
 database correlation. Use an agent or native sender for busy sites.
 
-A configured queue never falls back to the socket on failure. For rotation, stop capture, drain the old
-queue, prepare a new directory with the new key, update the path and scheduled job, then resume capture.
-Deactivating or removing the plugin does not cancel external jobs or erase private storage. Before uninstall,
-drain any wanted activity, remove the job and configuration, and retire the queue and credential separately.
+A configured queue never falls back to the socket on failure. Disabling instrumentation stops new captures
+for that site, not delivery of pending data. Deactivation cancels the WordPress job and preserves setup
+for reactivation. **Disconnect** or uninstall removes the plugin-managed key, queue and pending activity.
+For rotation, let the old queue drain, disconnect, revoke the old key in Ember, then connect with a new one.
+Remove any external job manually. Run uninstall with access to the same private directory as web PHP.
 
 ### Host-managed senders
 
@@ -75,6 +69,11 @@ Existing clients and `ember.so` take precedence. System `php.ini` settings for a
 (`ember.php_queue`) or explicit agent socket also take precedence over `EMBER_PHP_QUEUE`. With no
 transport configured the plugin uses the host agent. Check `ember.enabled` if capture is disabled.
 
+- **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
+  configured. The plugin never takes ownership of that queue or key. Follow the
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.3.0/README.md#pure-php-delivery)
+  for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
+  setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
   set `ember.socket` in `php.ini`. Do not share the directory with unrelated sites: writers submit as
   that service. Keep enrollment keys in the agent, not WordPress.
@@ -126,6 +125,8 @@ python3 -m venv data/venv
 data/venv/bin/pip install -r tests/requirements.txt
 make build                                      # dist/ember-wordpress.zip
 make test PYTHON=data/venv/bin/python           # real WordPress, MariaDB and socket capture
+make test PYTHON=data/venv/bin/python SENSOR=cron
+make test PYTHON=data/venv/bin/python SENSOR=cron EMBER_RECEIVER=/absolute/path/to/ember-receiver
 make test PYTHON=data/venv/bin/python SENSOR=pure WP_IMAGE=wordpress:6.8-php8.2-apache
 make test PYTHON=data/venv/bin/python SENSOR=pure EMBER_RECEIVER=/absolute/path/to/ember-receiver
 make test PYTHON=data/venv/bin/python EXTRAS=1  # WooCommerce and WP Super Cache

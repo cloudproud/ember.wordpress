@@ -4,6 +4,7 @@ import os
 import re
 import socket
 import statistics
+import subprocess
 import sys
 import threading
 import time
@@ -19,6 +20,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 run = Path(os.environ['RUN_DIR'])
 url = os.environ['URL']
 mode = sys.argv[1]
+page = '/wp-admin/options-general.php?page=ember-wordpress'
+connection_key = sys.stdin.read().strip() if mode == 'cron' else None
 ready = threading.Event()
 session = requests.Session()
 session.trust_env = False
@@ -47,6 +50,8 @@ def fields(data):
 def request(path, data=None, expected=200):
     response = session.request('POST' if data is not None else 'GET', url + path, data=data,
                                timeout=15, allow_redirects=False)
+    if connection_key:
+        assert connection_key not in response.text and connection_key not in str(response.headers), 'Credential in response'
     assert response.status_code in (expected if isinstance(expected, tuple) else (expected,)), (path, response.status_code)
     assert not re.search(rb'<b>(?:Fatal error|Warning|Deprecated|Notice)</b>', response.content), path
     return response
@@ -111,6 +116,32 @@ def login():
                  'wp-submit': 'Log In', 'testcookie': '1'}, 302, ['wordpress.login.success'])
 
 
+def form_nonce(html, field):
+    form = next(f for f in re.findall(r'<form\b.*?</form>', html, re.S)
+                if re.search(rf'''name=["']{field}["']''', f))
+    return re.search(r'name="_wpnonce" value="([^"]+)"', form)[1]
+
+
+def cron_state(phase):
+    subprocess.run(['docker', 'compose', '-f', 'tests/compose.yml', 'run', '-T', '--rm', '--no-deps',
+                    'cli', 'eval-file', '/fixtures/cron.php', phase], check=True, stdin=subprocess.DEVNULL)
+
+
+def manage(html, operation, **values):
+    form_id = 'ember-disconnect' if operation == 'disconnect' else 'ember-connection'
+    form = next(f for f in re.findall(r'<form\b.*?</form>', html, re.S) if f'id="{form_id}"' in f)
+    assert all(f'name="{name}"' in form for name in values)
+    data = {'action': 'ember_connection', '_wpnonce': form_nonce(form, 'operation'), 'operation': operation, **values}
+    result = request('/wp-admin/admin-post.php', data, (302, 303))
+    location = result.headers['Location']
+    assert location.startswith(url + page)
+    if operation == 'connect':
+        assert 'ember_result=connected' in location
+    elif operation == 'schedule':
+        cron_state(values['scheduler'])
+    return request(location[len(url):]).text
+
+
 def signature(response):
     return [response.status_code, response.headers['Content-Type'], response.headers['X-Example'], response.text]
 
@@ -139,8 +170,7 @@ if mode == 'active':
 threading.Thread(target=receive, daemon=True).start()
 assert ready.wait(2)
 
-if mode in ('pure', 'acknowledged'):
-    page = '/wp-admin/options-general.php?page=ember-wordpress'
+if mode in ('pure', 'acknowledged', 'cron'):
     config = run / 'queue-dir'
     expected = json.loads(baseline.read_text())
     if mode == 'pure':
@@ -153,13 +183,52 @@ if mode in ('pure', 'acknowledged'):
     request('/wp-login.php')
     request('/wp-login.php', {'log': 'operator', 'pwd': os.environ['WP_PASSWORD'],
                              'wp-submit': 'Log In', 'testcookie': '1'}, 302)
+    if mode == 'cron':
+        assert connection_key.startswith('emberkey1_')
+        settings = request(page).text
+        assert 'WP-Cron' in settings and 'External scheduler' in settings
+        assert re.search(r'<option value="wp"\s+selected=', settings)
+        invalid = {'action': 'ember_connection', 'operation': 'connect', 'service': 'shop',
+                   'connection_key': 'emberkey1_invalid', '_wpnonce': 'invalid'}
+        request('/wp-admin/admin-post.php', invalid, 403)
+        invalid['_wpnonce'] = form_nonce(settings, 'operation')
+        assert 'ember_result=prepare-error' in request('/wp-admin/admin-post.php', invalid, 303).headers['Location']
+        cron_state('absent')
+        credentials = {'service': 'shop', 'connection_key': connection_key}
+        settings = manage(settings, 'connect', **credentials)
+        assert signature(request('/?fixture=baseline', expected=202)) == expected
+        request('/?s=private-example')
+        result = request(page, {'_wpnonce': form_nonce(settings, 'ember_probe'), 'ember_probe': '1'}).text
+        assert 'Ember queued a test span locally' in result and 'Ember last acknowledged a batch' not in result
+        assert 'Automatic WP-Cron is disabled' in result
+        cron_state('due')
+        request('/wp-cron.php')
+        cron_state('drained')
+        # The schedule POST must leave the drained queue empty, before the next admin GET.
+        settings = manage(result, 'schedule', scheduler='external')
+        assert 'vendor/bin/ember-php' in settings and 'connection.key' in settings and 'drain' in settings
+        settings = manage(settings, 'schedule', scheduler='wp')
+        assert ('Ember last acknowledged a batch' in settings) == bool(os.getenv('EMBER_RECEIVER'))
+        if os.getenv('MULTISITE') == '1':
+            other = request('/second' + page).text
+            assert 'ember-disconnect' not in other and 'name="connection_key"' not in other
+        cron_state('saturated')
+        settings = request(page).text
+        assert 'queue is nearly full' in settings and 'at least ten minutes' in settings
+        assert signature(request('/?fixture=baseline', expected=202)) == expected
+        settings = manage(settings, 'disconnect', confirm='1')
+        cron_state('absent')
+        # Leave a fresh live connection for deactivation, reactivation and uninstall.
+        manage(settings, 'connect', **credentials)
+        print('Passed:', mode, os.environ['WP_IMAGE'])
+        sys.exit()
     if mode == 'pure':
         config.write_text('/tmp/not-prepared')
         assert 'could not queue activity' in request(page).text
         config.write_text('/tmp/queue')
     settings = request(page)
     assert 'Scheduled PHP worker' in settings.text
-    nonce = re.search(r'name="_wpnonce" value="([^"]+)"', settings.text)[1]
+    nonce = form_nonce(settings.text, 'ember_probe')
     result = request(page, {'_wpnonce': nonce, 'ember_probe': '1'}).text
     assert 'queued a test span locally' in result and '/tmp/queue' not in result
     assert ('last acknowledged a batch' in result) == (mode == 'acknowledged')
@@ -190,13 +259,12 @@ if mode == 'active':
     assert any(s.name == 'wordpress.login.failed' and s.status.code == 2 for s in spans)
     _, event, _ = login()
     assert not event[11]
-    page = '/wp-admin/options-general.php?page=ember-wordpress'
     response, _, _ = trace(page, '/wp-admin/options-general.php', required=['wordpress.admin'])
-    nonces = re.findall(r'name="_wpnonce" value="([^"]+)"', response.text)
-    assert len(nonces) == 2
-    response, _, _ = trace(page, data={'_wpnonce': nonces[0], 'ember_probe': '1'}, required=['wordpress.connection.test'])
+    probe = form_nonce(response.text, 'ember_probe')
+    settings = form_nonce(response.text, 'option_page')
+    response, _, _ = trace(page, data={'_wpnonce': probe, 'ember_probe': '1'}, required=['wordpress.connection.test'])
     assert 'accepted a test span locally' in response.text
-    trace('/wp-admin/options.php', data={'option_page': 'ember-wordpress', 'action': 'update', '_wpnonce': nonces[1],
+    trace('/wp-admin/options.php', data={'option_page': 'ember-wordpress', 'action': 'update', '_wpnonce': settings,
           '_wp_http_referer': page, 'ember_wordpress[enabled]': '1', 'ember_wordpress[principal]': '1'}, expected=302)
     _, event, spans = trace('/?fixture=nested')
     assert event[11] == [b'wp:user:1'] and not any(s.kind == 3 for s in spans)

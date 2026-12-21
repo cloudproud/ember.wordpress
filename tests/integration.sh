@@ -66,11 +66,8 @@ if [[ ${MULTISITE:-0} == 1 ]]; then
 else
     wp plugin is-active ember-wordpress
 fi
-if [[ ${SENSOR:-} == pure ]]; then
-    # Exercise the installed Composer proxy, outside WP, as the same account as Apache/PHP-FPM.
+if [[ ${SENSOR:-} == pure || ${SENSOR:-} == cron ]]; then
     webuser() { "${compose[@]}" exec -T -u www-data wp "$@"; }
-    worker() { webuser php -d ffi.enable=false wp-content/plugins/ember-wordpress/vendor/bin/ember-php "$1" /tmp/queue /tmp/shop.key shop; }
-    webuser mkdir -m 700 /tmp/queue
     if [[ -n ${EMBER_RECEIVER:-} ]]; then
         "${compose[@]}" cp "$EMBER_RECEIVER" wp:/tmp/ember-receiver
         "${compose[@]}" exec -T -d -u www-data wp /tmp/ember-receiver /tmp/shop.key /tmp/results private-example
@@ -79,11 +76,37 @@ if [[ ${SENSOR:-} == pure ]]; then
         # Disposable enrollment credential pointing at a closed loopback port. No external service in CI.
         webuser php -r '
             require "wp-content/plugins/ember-wordpress/vendor/autoload.php";
-            $wire = Ember\Protobuf::str(1, "http://127.0.0.1:1") . Ember\Protobuf::bytes(2, random_bytes(16))
+            $wire = Ember\Protobuf::str(1, "https://127.0.0.1:1") . Ember\Protobuf::bytes(2, random_bytes(16))
                 . Ember\Protobuf::bytes(3, random_bytes(32));
             umask(0077);
             file_put_contents("/tmp/shop.key", "emberkey1_" . sodium_bin2base64($wire . hash("crc32b", $wire, true), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING));'
     fi
+    check_delivery() {
+        webuser sh -ec 'grep -q "^event shop http" /tmp/results && grep -q "^span shop" /tmp/results && grep -q "^binding shop" /tmp/results'
+    }
+fi
+if [[ ${SENSOR:-} == cron ]]; then
+    "${compose[@]}" exec -T wp chown www-data:www-data /var/www
+    "${compose[@]}" exec -T wp chmod 755 /var/www
+    if [[ ${MULTISITE:-0} == 1 ]]; then
+        # The disposable server lacks multisite's usual rewrite from /<blog>/wp-admin/ to wp-admin/.
+        "${compose[@]}" exec -T wp sh -ec 'mkdir second; ln -s ../wp-admin second/wp-admin'
+    fi
+    webuser cat /tmp/shop.key | "$PYTHON" tests/check.py cron
+    # Stream the disposable database, never the matching lines, to the checker.
+    "${compose[@]}" exec -T db sh -ec 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb-dump -u "$MARIADB_USER" --no-tablespaces "$MARIADB_DATABASE"' |
+        awk '/emberkey1_/ { leaked=1 } END { exit leaked }'
+    if [[ -n ${EMBER_RECEIVER:-} ]]; then check_delivery; fi
+    network=()
+    if [[ ${MULTISITE:-0} == 1 ]]; then network=(--network); fi
+    wp plugin deactivate ember-wordpress "${network[@]}"
+    wp eval-file /fixtures/cron.php inactive
+    wp plugin activate ember-wordpress "${network[@]}"
+    wp eval-file /fixtures/cron.php wp
+elif [[ ${SENSOR:-} == pure ]]; then
+    # Exercise the installed Composer proxy, outside WP, as the same account as Apache/PHP-FPM.
+    worker() { webuser php -d ffi.enable=false wp-content/plugins/ember-wordpress/vendor/bin/ember-php "$1" /tmp/queue /tmp/shop.key shop; }
+    webuser mkdir -m 700 /tmp/queue
     worker prepare
     worker drain | grep -q '"reason":"empty"'
     "$PYTHON" tests/check.py pure
@@ -91,7 +114,7 @@ if [[ ${SENSOR:-} == pure ]]; then
     if [[ -n ${EMBER_RECEIVER:-} ]]; then
         worker drain | grep -q '"reason":"ok"'
         "$PYTHON" tests/check.py acknowledged
-        webuser sh -ec 'grep -q "^event shop http" /tmp/results && grep -q "^span shop" /tmp/results && grep -q "^binding shop" /tmp/results'
+        check_delivery
     else
         if worker drain > "$RUN_DIR/drain.json"; then echo 'Expected offline delivery failure'; exit 1; fi
         grep -Eq '"dropped":[1-9].*"reason":"registration"' "$RUN_DIR/drain.json"
@@ -120,4 +143,5 @@ if [[ ${KEEP_SITE:-0} != 1 ]]; then
         wp plugin uninstall ember-wordpress --deactivate
     fi
     wp eval 'if (get_option("ember_wordpress") !== false) {exit(1);}'
+    if [[ ${SENSOR:-} == cron ]]; then wp eval-file /fixtures/cron.php absent; fi
 fi

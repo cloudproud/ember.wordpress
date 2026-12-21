@@ -15,11 +15,18 @@ final class Delivery
     private bool $preloaded = false;
     private ?string $queue = null;
 
+    public function __construct(public readonly bool $host, public readonly ?array $connection)
+    {
+    }
+
     /** Only the plugin-owned client may opt in, and never over a host-selected transport. */
     public function configure(Config $config): bool
     {
         if (!$config->enabled || extension_loaded('ember') || $config->keyFile !== '' || $config->node !== '') {
             return true;
+        }
+        if (!$this->host && $this->connection) {
+            $config->phpQueue = Storage::queue($this->connection['id']);
         }
         if ($config->phpQueue !== '') {
             $this->queue = $config->phpQueue;
@@ -48,6 +55,10 @@ final class Delivery
         if ($this->preloaded) {
             return __('Existing Ember PHP client', 'ember-wordpress');
         }
+        if (!$this->host && $this->connection) {
+            return $this->connection['scheduler'] === 'wp' ? __('WP-Cron', 'ember-wordpress')
+                : __('External scheduler', 'ember-wordpress');
+        }
         return match ($this->client?->backend()) {
             'native' => __('Standalone native sender', 'ember-wordpress'),
             'agent' => __('Host agent', 'ember-wordpress'),
@@ -64,6 +75,10 @@ final class Delivery
                 __('Enable tracing in Settings → Ember to run a connection test. Server sensors run independently.', 'ember-wordpress')];
         }
         if (!$this->client) {
+            if (!$this->host && $this->connection) {
+                return ['recommended', __('Private storage is unavailable', 'ember-wordpress'),
+                    __('Check directory ownership and access. Ember has stopped capturing rather than switching senders.', 'ember-wordpress')];
+            }
             if ($this->queue !== null) {
                 return ['recommended', __('The PHP queue is not configured correctly', 'ember-wordpress'),
                     __('Set EMBER_PHP_QUEUE to the absolute path of the prepared private directory.', 'ember-wordpress')];
@@ -100,8 +115,10 @@ final class Delivery
             // No diagnostics about credentials, paths or captured activity in the dashboard.
         }
         if ($this->queue !== null) {
+            $warning = !$this->host && $this->connection && extension_loaded('sodium')
+                ? Scheduler::warning($this->queue, $this->connection['scheduler']) : '';
             return ['recommended', __('Ember could not queue activity', 'ember-wordpress'),
-                __('Check the private directory, its owner and permissions (0700). Run prepare if needed. If the queue is full, check the scheduled drain job.', 'ember-wordpress')];
+                trim(__('Check the private directory, its owner and permissions (0700). If the queue is full, check the scheduled job.', 'ember-wordpress') . ' ' . $warning)];
         }
         return ['recommended', __('Ember could not confirm local delivery', 'ember-wordpress'),
             __('Check the agent socket and permissions, or the standalone sender configuration in php.ini. WordPress continues serving requests.', 'ember-wordpress')];
@@ -112,15 +129,18 @@ final class Delivery
         $label = $probe ? __('Ember queued a test span locally', 'ember-wordpress')
             : __('WordPress tracing is active', 'ember-wordpress');
         $last = Worker::lastSuccess($this->queue);
+        $warning = !$this->host && $this->connection ? Scheduler::warning($this->queue, $this->connection['scheduler']) : '';
         if ($last === null) {
-            return ['recommended', $label,
-                __('No delivery confirmation is available. Check the scheduled drain job and test again after it runs.', 'ember-wordpress')];
+            return ['recommended', $label, trim(__('No delivery confirmation is available. Check again after the next scheduled run.', 'ember-wordpress') . ' ' . $warning)];
         }
         $message = sprintf(
             /* translators: %s: date and time in the site timezone. */
             __('Ember last acknowledged a batch on %s. New activity waits for the next scheduled drain.', 'ember-wordpress'),
             wp_date('Y-m-d H:i:s T', $last)
         );
+        if ($warning !== '') {
+            return ['recommended', $label, $message . ' ' . $warning];
+        }
         if (time() - $last > 15 * MINUTE_IN_SECONDS) {
             $message .= ' ' . __('If the site has had traffic since then, check the scheduled job.', 'ember-wordpress');
             return ['recommended', $label, $message];
