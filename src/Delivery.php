@@ -4,6 +4,7 @@ namespace Cloudproud\EmberWordPress;
 
 use Ember\Client;
 use Ember\Config;
+use Ember\Pure\Worker;
 use Throwable;
 
 /** A successful local enqueue is not a platform acknowledgement. */
@@ -12,6 +13,25 @@ final class Delivery
     private ?Client $client = null;
     private ?Trace $trace = null;
     private bool $preloaded = false;
+    private ?string $queue = null;
+
+    /** Only the plugin-owned client may opt in, and never over a host-selected transport. */
+    public function configure(Config $config): bool
+    {
+        if (!$config->enabled || extension_loaded('ember') || $config->keyFile !== '' || $config->node !== '') {
+            return true;
+        }
+        if ($config->phpQueue !== '') {
+            $this->queue = $config->phpQueue;
+        } elseif (defined('EMBER_PHP_QUEUE') && (string) get_cfg_var('ember.socket') === '') {
+            $this->queue = is_string(EMBER_PHP_QUEUE) ? EMBER_PHP_QUEUE : '';
+            if (!str_starts_with($this->queue, '/')) {
+                return false; // An explicit but invalid queue must not fall through to the agent.
+            }
+            $config->phpQueue = $this->queue;
+        }
+        return true;
+    }
 
     public function attach(Client $client, Trace $trace, bool $preloaded): void
     {
@@ -28,10 +48,12 @@ final class Delivery
         if ($this->preloaded) {
             return __('Existing Ember PHP client', 'ember-wordpress');
         }
-        $config = Config::fromIni();
-        return $config->keyFile !== '' || $config->node !== ''
-            ? __('Standalone native sender', 'ember-wordpress')
-            : __('Host agent', 'ember-wordpress');
+        return match ($this->client?->backend()) {
+            'native' => __('Standalone native sender', 'ember-wordpress'),
+            'agent' => __('Host agent', 'ember-wordpress'),
+            'php' => __('Scheduled PHP worker', 'ember-wordpress'),
+            default => $this->queue !== null ? __('Scheduled PHP worker', 'ember-wordpress') : __('Ember', 'ember-wordpress'),
+        };
     }
 
     /** @return array{string,string,string} Site Health status, label and explanation. */
@@ -42,10 +64,18 @@ final class Delivery
                 __('Enable tracing in Settings → Ember to run a connection test. Server sensors run independently.', 'ember-wordpress')];
         }
         if (!$this->client) {
+            if ($this->queue !== null) {
+                return ['recommended', __('The PHP queue is not configured correctly', 'ember-wordpress'),
+                    __('Set EMBER_PHP_QUEUE to the absolute path of the prepared private directory.', 'ember-wordpress')];
+            }
             return ['recommended', __('Ember could not start tracing', 'ember-wordpress'),
                 __('Check that PHP has Ember enabled and that the installed SDK is compatible.', 'ember-wordpress')];
         }
         try {
+            if ($this->queue !== null && !extension_loaded('sodium')) {
+                return ['recommended', __('The PHP queue needs Sodium', 'ember-wordpress'),
+                    __('Ask your host to enable the Sodium extension for the PHP version serving WordPress.', 'ember-wordpress')];
+            }
             $stats = Client::stats();
             if ($probe) {
                 // Exercise the configured transport, including the extension. Never send a network probe.
@@ -53,17 +83,48 @@ final class Delivery
                 $this->client->flush();
                 $after = Client::stats();
                 if ($after['sent'] > $stats['sent'] && $after['dropped'] === $stats['dropped'] && $after['spans_dropped'] === $stats['spans_dropped']) {
+                    if ($this->queue !== null) {
+                        return $this->queueStatus(true);
+                    }
                     return ['good', __('Ember accepted a test span locally', 'ember-wordpress'),
                         __('Check the service in Ember to confirm platform delivery.', 'ember-wordpress')];
                 }
             } elseif (!$stats['dropped'] && !$stats['spans_dropped']) {
+                if ($this->queue !== null) {
+                    return $this->queueStatus(false);
+                }
                 return ['good', __('WordPress tracing is active', 'ember-wordpress'),
                     __('Test the local sender, then check the service in Ember to confirm receipt.', 'ember-wordpress')];
             }
         } catch (Throwable) {
             // No diagnostics about credentials, paths or captured activity in the dashboard.
         }
+        if ($this->queue !== null) {
+            return ['recommended', __('Ember could not queue activity', 'ember-wordpress'),
+                __('Check the private directory, its owner and permissions (0700). Run prepare if needed. If the queue is full, check the scheduled drain job.', 'ember-wordpress')];
+        }
         return ['recommended', __('Ember could not confirm local delivery', 'ember-wordpress'),
             __('Check the agent socket and permissions, or the standalone sender configuration in php.ini. WordPress continues serving requests.', 'ember-wordpress')];
+    }
+
+    private function queueStatus(bool $probe): array
+    {
+        $label = $probe ? __('Ember queued a test span locally', 'ember-wordpress')
+            : __('WordPress tracing is active', 'ember-wordpress');
+        $last = Worker::lastSuccess($this->queue);
+        if ($last === null) {
+            return ['recommended', $label,
+                __('No delivery confirmation is available. Check the scheduled drain job and test again after it runs.', 'ember-wordpress')];
+        }
+        $message = sprintf(
+            /* translators: %s: date and time in the site timezone. */
+            __('Ember last acknowledged a batch on %s. New activity waits for the next scheduled drain.', 'ember-wordpress'),
+            wp_date('Y-m-d H:i:s T', $last)
+        );
+        if (time() - $last > 15 * MINUTE_IN_SECONDS) {
+            $message .= ' ' . __('If the site has had traffic since then, check the scheduled job.', 'ember-wordpress');
+            return ['recommended', $label, $message];
+        }
+        return ['good', $label, $message];
     }
 }

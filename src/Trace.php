@@ -20,7 +20,7 @@ final class Trace
 
     public function __construct(Client $client)
     {
-        $this->tracer = $client->tracer('cloudproud.ember.wordpress', '0.1.0');
+        $this->tracer = $client->tracer('cloudproud.ember.wordpress', '0.2.0');
         $method = strlen($_SERVER['REQUEST_METHOD']) <= 7 ? strtoupper($_SERVER['REQUEST_METHOD']) : '_OTHER';
         $methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE'];
         $this->root = $this->tracer->startSpan('wordpress.request', Span::KIND_SERVER, [

@@ -9,6 +9,9 @@ x-wordpress: &wordpress
     define('WP_ACCESSIBLE_HOSTS', 'web');
     define('AUTOMATIC_UPDATER_DISABLED', true);
     define('WP_ENVIRONMENT_TYPE', 'local');
+    if (is_file('/run/ember/queue-dir')) {
+        define('EMBER_PHP_QUEUE', trim(file_get_contents('/run/ember/queue-dir')));
+    }
 services:
   db:
     image: mariadb:11.4

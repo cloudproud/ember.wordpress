@@ -38,6 +38,9 @@ final class Plugin
                 // A prepended client or extension owns its own capture policy.
                 $config->captureLimit = 0;
                 $config->service = 'wordpress';
+                if (!$delivery->configure($config)) {
+                    return;
+                }
                 $client = new Client($config);
                 $client->start();
             }

@@ -15,6 +15,7 @@ jobs:
       matrix:
         include:
           - {image: 'wordpress:6.8-php8.2-apache', multisite: 1}
+          - {image: 'wordpress:6.8-php8.2-apache', sensor: pure}
           - {image: 'wordpress:php8.3-apache', extras: 1}
           - {image: 'wordpress:php8.4-fpm', sensor: prepend}
     steps:

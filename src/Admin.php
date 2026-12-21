@@ -73,6 +73,21 @@ final class Admin
                     <?php submit_button(__('Test connection', 'ember-wordpress'), 'secondary', 'ember_probe'); ?>
                 </form>
             <?php endif; ?>
+            <details>
+                <summary><?php esc_html_e('Set up scheduled delivery on shared hosting', 'ember-wordpress'); ?></summary>
+                <p><?php esc_html_e('Use a trusted hosting account with local storage and PHP CLI jobs. Keep the connection key and queue outside the web root. Never enter the key in WordPress.', 'ember-wordpress'); ?></p>
+                <ol>
+                    <li><?php esc_html_e('Create an empty private queue directory (0700). Save the Ember connection key in a separate private file (0600).', 'ember-wordpress'); ?></li>
+                    <li><?php esc_html_e('Run the bundled worker once from your hosting panel as the site owner. Replace the paths and service name in this example.', 'ember-wordpress'); ?>
+                        <p><code>php /home/site/public_html/wp-content/plugins/ember-wordpress/vendor/bin/ember-php prepare /home/site/ember/queue /home/site/ember/shop.key shop</code></p>
+                    </li>
+                    <li><?php esc_html_e('When the worker reports “Queue ready.”, add the queue path to wp-config.php before WordPress loads.', 'ember-wordpress'); ?>
+                        <p><code>define('EMBER_PHP_QUEUE', '/home/site/ember/queue');</code></p>
+                    </li>
+                    <li><?php esc_html_e('Change prepare to drain in the hosting job and schedule it every five minutes. Test the connection and check for a batch acknowledgement after the next run.', 'ember-wordpress'); ?></li>
+                </ol>
+                <p><?php esc_html_e('A sender configured by your host takes precedence. Remove the scheduled job separately if you uninstall Ember.', 'ember-wordpress'); ?></p>
+            </details>
             <form method="post" action="options.php">
                 <?php settings_fields('ember-wordpress'); ?>
                 <h2><?php esc_html_e('Instrumentation', 'ember-wordpress'); ?></h2>

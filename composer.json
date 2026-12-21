@@ -5,13 +5,22 @@
     "license": "proprietary",
     "repositories": [
         {
-            "type": "path",
-            "url": "data/ember.php",
-            "options": {"symlink": false, "reference": "none", "versions": {"cloudproud/ember.php": "0.1.0"}}
+            "type": "git",
+            "url": "https://github.com/cloudproud/ember.php.git",
+            "only": ["cloudproud/ember.php"]
+        },
+        {
+            "type": "composer",
+            "url": "https://repo.packagist.org",
+            "only": ["phpseclib/phpseclib", "paragonie/constant_time_encoding", "paragonie/random_compat"]
         },
         {"packagist.org": false}
     ],
-    "require": {"php": ">=8.2", "cloudproud/ember.php": "0.1.0"},
+    "require": {
+        "php": ">=8.2",
+        "cloudproud/ember.php": "0.3.0",
+        "phpseclib/phpseclib": "^3.0.49"
+    },
     "autoload": {"psr-4": {"Cloudproud\\EmberWordPress\\": "src/"}},
     "config": {"prepend-autoloader": false, "platform": {"php": "8.2.0"}}
 }

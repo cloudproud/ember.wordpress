@@ -1,18 +1,17 @@
 # Ember for WordPress
 
 Capture WordPress HTTP requests and correlate them with WordPress and WooCommerce spans in Ember. Requires
-WordPress 6.8+, 64-bit PHP 8.2+ and a local Ember sender. This private distribution bundles the PHP SDK.
-Do not publish the package or its SDK mirror to WordPress.org.
+WordPress 6.8+ and 64-bit PHP 8.2+. The ZIP includes the PHP SDK and scheduled worker. On shared hosting
+you can run without an agent, native library, FFI, Composer or a permanent background process.
+Do not publish this private distribution to WordPress.org.
 
 ## Install
 
-1. Ask the host to enroll an Ember service and expose its **own** agent socket directory to PHP at
-   `/run/ember` (`ember.sock` inside). Use `ember.socket` in the server's `php.ini` for another location.
-   Do not share the directory with unrelated sites: writers submit as that service. Keep enrollment keys in
-   the agent, not WordPress. An existing `ember.so` or prepended Ember SDK can also supply the transport.
-2. Download **[ember-wordpress.zip](https://github.com/cloudproud/ember.wordpress/releases/latest/download/ember-wordpress.zip)**
+1. Download **[ember-wordpress.zip](https://github.com/cloudproud/ember.wordpress/releases/latest/download/ember-wordpress.zip)**
    and `SHA256SUMS` from the same release. Verify `sha256sum -c SHA256SUMS`. Do not use the GitHub source ZIP.
-3. In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Activation starts capture.
+2. In **Plugins → Add Plugin → Upload Plugin**, install the ZIP. Before activating, set up the
+   [scheduled PHP worker](#shared-hosting-scheduled-php-worker) or use a [host-managed sender](#host-managed-senders).
+3. Activate the plugin to start capture.
    On multisite, network activation covers every site; **Settings → Ember** is per site. Use one service per
    PHP deployment, not per multisite blog. CLI commands are not traced by the plugin.
 4. In **Settings → Ember**, choose instrumentation and **Test connection**. **Tools → Site Health** runs
@@ -21,29 +20,72 @@ Do not publish the package or its SDK mirror to WordPress.org.
 5. For updates, upload the next release ZIP and choose **Replace current with uploaded**. Deactivate to stop
    plugin instrumentation. Deletion removes the plugin options, not independent sensors or stored evidence.
 
-If delivery fails, verify socket directory access as the PHP worker, agent counters, service enrollment and
-`ember.enabled`. A missing or full sender drops submissions without waiting for remote delivery. Do not put
-a connection key, token, or native library in the plugin directory, site options or document root.
+### Shared hosting: scheduled PHP worker
 
-### Hosting options
+For low-volume sites on a trusted account. You need private **local** storage outside the web root,
+access to `wp-config.php`, and a hosting panel that can schedule PHP CLI commands with arguments.
+Web PHP needs Sodium. CLI PHP also needs curl, OpenSSL, mbstring and ctype. The ZIP includes phpseclib for
+PHP 8.2–8.4. Use the same dedicated account for PHP, preparation and scheduled jobs. Plugins and sites
+running as that account are **not isolated**. Use a host-managed sender if you cannot trust them all.
 
-- **Agent** (recommended): no native PHP code or Composer needed on the site.
+1. In the hosting file manager, create an empty private directory with permissions `0700`. Put the
+   service-scoped Ember connection key in a separate file with permissions `0600`. Keep both outside
+   the web root and backups. Never paste the connection key into WordPress, job arguments or site options.
+2. Run this once as a hosting-panel job. Replace the paths and `shop` (your Ember service node) throughout.
+   Use the host’s PHP CLI path. Wait for `Queue ready.` and remove the one-time job.
+
+   ```sh
+   php /home/site/public_html/wp-content/plugins/ember-wordpress/vendor/bin/ember-php prepare /home/site/ember/queue /home/site/ember/shop.key shop
+   ```
+
+3. In `wp-config.php`, before WordPress loads, set **only the queue directory**. Use its absolute path,
+   without symlinks or a trailing slash. The worker manages the queue public key.
+
+   ```php
+   define('EMBER_PHP_QUEUE', '/home/site/ember/queue');
+   ```
+
+4. Schedule this command every five minutes. It runs outside WordPress, even when nobody visits.
+   Do not call it from a web request or a WordPress shutdown hook.
+
+   ```sh
+   php /home/site/public_html/wp-content/plugins/ember-wordpress/vendor/bin/ember-php drain /home/site/ember/queue /home/site/ember/shop.key shop
+   ```
+
+5. Activate and use **Settings → Ember → Test connection**. A local test queues a span, not a network
+   request. Check the last batch acknowledgement after the next drain. The job reports `accepted`, `dropped`,
+   `reason` and `lastSuccess` (Unix seconds). An empty queue needs no enrollment. An unavailable status
+   can also mean the worker is busy. Check the job output if the timestamp stays missing or old during traffic.
+
+Each HTTP event, trace export and database binding uses a separate encrypted slot. Requests never wait for
+network delivery or a lock, but local file operations still cost time. Do not use network mounts.
+Each run attempts up to 64 submissions or 1 MiB, not 64 page views. The 256-slot queue can use about
+49 MiB. Full queues, contention and failed delivery can lose activity. Drains discard submissions older
+than 15 minutes; ciphertext remains if scheduling stops. Delayed or split deliveries may miss live
+database correlation. Use an agent or native sender for busy sites.
+
+A configured queue never falls back to the socket on failure. For rotation, stop capture, drain the old
+queue, prepare a new directory with the new key, update the path and scheduled job, then resume capture.
+Deactivating or removing the plugin does not cancel external jobs or erase private storage. Before uninstall,
+drain any wanted activity, remove the job and configuration, and retire the queue and credential separately.
+
+### Host-managed senders
+
+Existing clients and `ember.so` take precedence. System `php.ini` settings for a native sender, PHP queue
+(`ember.php_queue`) or explicit agent socket also take precedence over `EMBER_PHP_QUEUE`. With no
+transport configured the plugin uses the host agent. Check `ember.enabled` if capture is disabled.
+
+- **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
+  set `ember.socket` in `php.ini`. Do not share the directory with unrelated sites: writers submit as
+  that service. Keep enrollment keys in the agent, not WordPress.
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use a compatible 0.1.0 client. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.3.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
   it for untrusted plugins. Standalone failures never fall back to a socket.
-
-**Shared hosting without any local sender is unsupported.** A ZIP can create spans but cannot use the current
-SDK to deliver them on such a host. Ember requires local extraction, keyed hashing, evidence sealing and signed
-enrollment and delivery. A direct WordPress HTTP POST does not provide these, and even a nonblocking HTTP call
-can wait for DNS or connection setup. WP-Cron would require persisting sensitive telemetry before delivery.
-The customer-run OTLP collector accepts only spans, not sensor readings. A host-provided agent socket is the
-smallest supported deployment. A future pure-PHP sender would need a separate reviewed Ember producer, a safe
-credential boundary and a bounded asynchronous runtime; this plugin neither spools nor forwards raw telemetry.
 
 ## Coverage and privacy
 
@@ -84,6 +126,8 @@ python3 -m venv data/venv
 data/venv/bin/pip install -r tests/requirements.txt
 make build                                      # dist/ember-wordpress.zip
 make test PYTHON=data/venv/bin/python           # real WordPress, MariaDB and socket capture
+make test PYTHON=data/venv/bin/python SENSOR=pure WP_IMAGE=wordpress:6.8-php8.2-apache
+make test PYTHON=data/venv/bin/python SENSOR=pure EMBER_RECEIVER=/absolute/path/to/ember-receiver
 make test PYTHON=data/venv/bin/python EXTRAS=1  # WooCommerce and WP Super Cache
 make test PYTHON=data/venv/bin/python WP_IMAGE=wordpress:6.8-php8.2-apache MULTISITE=1
 make test PYTHON=data/venv/bin/python WP_IMAGE=wordpress:php8.4-fpm SENSOR=prepend
@@ -92,7 +136,8 @@ make test PYTHON=data/venv/bin/python EMBER_SO=/absolute/path/to/compatible/embe
 
 Tests install the ZIP into disposable containers, decode synthetic submissions, exercise transport failures and
 compare warm request timings and PHP peak memory. They require a directly reachable local Docker bridge. The
-extension must match the image's PHP ABI. Use `make lock` only when updating dependencies. The private
-`sdk-php/0.1.0` tag mirrors the exact upstream `cloudproud/ember.php` release commit pinned in the Makefile;
-it is not a fork. Update that mirror, pin, Composer metadata and lock together. CI needs no cross-repository
-secret. Push a matching `v` version tag to test and release the ZIP and checksum in this private repository.
+extension must match the image's PHP ABI. `SENSOR=pure` tests offline delivery failure by default. Supply
+Ember’s Linux `edge-native` example `ember-receiver` to verify signed HTTP, spans, bindings and the
+acknowledgement in WordPress. Use `make lock` only when updating dependencies. Composer pins the public
+SDK release and its worker dependencies in `composer.lock`. Push a matching `v` version tag to test and
+release the ZIP and checksum in this private repository.

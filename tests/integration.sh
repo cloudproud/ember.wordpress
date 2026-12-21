@@ -22,7 +22,7 @@ if [[ -n ${EMBER_SO:-} ]]; then
     printf '%s\n' 'extension=/run/ember/ember.so' 'opcache.enable=0' >> "$RUN_DIR/test.ini"
     export SENSOR=extension
 elif [[ ${SENSOR:-} == prepend ]]; then
-    cp -r data/ember.php "$RUN_DIR/sdk"
+    cp -r vendor/cloudproud/ember.php "$RUN_DIR/sdk"
     echo 'auto_prepend_file=/run/ember/sdk/bootstrap.php' >> "$RUN_DIR/test.ini"
 else
     # Exercise the plugin default, not an operator-provided capture limit.
@@ -66,7 +66,43 @@ if [[ ${MULTISITE:-0} == 1 ]]; then
 else
     wp plugin is-active ember-wordpress
 fi
-"$PYTHON" tests/check.py active
+if [[ ${SENSOR:-} == pure ]]; then
+    # Exercise the installed Composer proxy, outside WP, as the same account as Apache/PHP-FPM.
+    webuser() { "${compose[@]}" exec -T -u www-data wp "$@"; }
+    worker() { webuser php -d ffi.enable=false wp-content/plugins/ember-wordpress/vendor/bin/ember-php "$1" /tmp/queue /tmp/shop.key shop; }
+    webuser mkdir -m 700 /tmp/queue
+    if [[ -n ${EMBER_RECEIVER:-} ]]; then
+        "${compose[@]}" cp "$EMBER_RECEIVER" wp:/tmp/ember-receiver
+        "${compose[@]}" exec -T -d -u www-data wp /tmp/ember-receiver /tmp/shop.key /tmp/results private-example
+        webuser timeout 10 sh -c 'until test -s /tmp/shop.key; do sleep .05; done'
+    else
+        # Disposable enrollment credential pointing at a closed loopback port. No external service in CI.
+        webuser php -r '
+            require "wp-content/plugins/ember-wordpress/vendor/autoload.php";
+            $wire = Ember\Protobuf::str(1, "http://127.0.0.1:1") . Ember\Protobuf::bytes(2, random_bytes(16))
+                . Ember\Protobuf::bytes(3, random_bytes(32));
+            umask(0077);
+            file_put_contents("/tmp/shop.key", "emberkey1_" . sodium_bin2base64($wire . hash("crc32b", $wire, true), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING));'
+    fi
+    worker prepare
+    worker drain | grep -q '"reason":"empty"'
+    "$PYTHON" tests/check.py pure
+    webuser sh -ec 'if grep -aFq private-example /tmp/queue/*; then exit 1; fi'
+    if [[ -n ${EMBER_RECEIVER:-} ]]; then
+        worker drain | grep -q '"reason":"ok"'
+        "$PYTHON" tests/check.py acknowledged
+        webuser sh -ec 'grep -q "^event shop http" /tmp/results && grep -q "^span shop" /tmp/results && grep -q "^binding shop" /tmp/results'
+    else
+        if worker drain > "$RUN_DIR/drain.json"; then echo 'Expected offline delivery failure'; exit 1; fi
+        grep -Eq '"dropped":[1-9].*"reason":"registration"' "$RUN_DIR/drain.json"
+    fi
+else
+    if [[ ${SENSOR:-} == prepend || ${SENSOR:-} == extension ]]; then
+        # An existing client or extension must win over the plugin's transport configuration.
+        echo /tmp/not-prepared > "$RUN_DIR/queue-dir"
+    fi
+    "$PYTHON" tests/check.py active
+fi
 if [[ ${EXTRAS:-0} == 1 ]]; then
     wp plugin install /run/ember/woocommerce.zip --activate
     wp eval-file /fixtures/catalog.php > "$RUN_DIR/catalog.json"

@@ -139,6 +139,35 @@ if mode == 'active':
 threading.Thread(target=receive, daemon=True).start()
 assert ready.wait(2)
 
+if mode in ('pure', 'acknowledged'):
+    page = '/wp-admin/options-general.php?page=ember-wordpress'
+    config = run / 'queue-dir'
+    expected = json.loads(baseline.read_text())
+    if mode == 'pure':
+        for directory in ('', 'relative', '/tmp/not-prepared'):
+            config.write_text(directory)
+            assert signature(request('/?fixture=baseline', expected=202)) == expected
+        config.write_text('/tmp/queue')
+        assert signature(request('/?fixture=baseline', expected=202)) == expected
+        request('/?s=private-example')
+    request('/wp-login.php')
+    request('/wp-login.php', {'log': 'operator', 'pwd': os.environ['WP_PASSWORD'],
+                             'wp-submit': 'Log In', 'testcookie': '1'}, 302)
+    if mode == 'pure':
+        config.write_text('/tmp/not-prepared')
+        assert 'could not queue activity' in request(page).text
+        config.write_text('/tmp/queue')
+    settings = request(page)
+    assert 'Scheduled PHP worker' in settings.text
+    nonce = re.search(r'name="_wpnonce" value="([^"]+)"', settings.text)[1]
+    result = request(page, {'_wpnonce': nonce, 'ember_probe': '1'}).text
+    assert 'queued a test span locally' in result and '/tmp/queue' not in result
+    assert ('last acknowledged a batch' in result) == (mode == 'acknowledged')
+    assert ('No delivery confirmation' in result) == (mode == 'pure')
+    assert queue.empty(), 'PHP queue must never fall back to the listening agent'
+    print('Passed:', mode, os.environ['WP_IMAGE'])
+    sys.exit()
+
 if mode == 'active':
     response, event, spans = trace('/?fixture=baseline', expected=202)
     assert signature(response) == expected
