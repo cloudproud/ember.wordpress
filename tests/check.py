@@ -26,7 +26,8 @@ ready = threading.Event()
 session = requests.Session()
 session.trust_env = False
 queue = Queue()
-address = str(run / 'ember.sock')
+# Keep the AF_UNIX address short even when the checkout is nested in a worktree.
+address = os.path.relpath(run / 'ember.sock')
 
 
 def receive():
