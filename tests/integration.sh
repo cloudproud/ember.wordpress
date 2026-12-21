@@ -77,7 +77,11 @@ if [[ ${EXTRAS:-0} == 1 ]]; then
     "$PYTHON" tests/check.py cache
 fi
 if [[ ${KEEP_SITE:-0} != 1 ]]; then
-    if [[ ${MULTISITE:-0} == 1 ]]; then wp plugin deactivate ember-wordpress --network; fi
-    wp plugin uninstall ember-wordpress --deactivate
+    if [[ ${MULTISITE:-0} == 1 ]]; then
+        wp plugin deactivate ember-wordpress --network
+        wp plugin uninstall ember-wordpress
+    else
+        wp plugin uninstall ember-wordpress --deactivate
+    fi
     wp eval 'if (get_option("ember_wordpress") !== false) {exit(1);}'
 fi

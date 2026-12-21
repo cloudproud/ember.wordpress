@@ -44,7 +44,8 @@ services:
       - ../dist:/artifacts:ro
       - ${RUN_DIR}:/run/ember:ro
       - .:/fixtures:ro
-    entrypoint: [wp, --no-color]
+    # Match the web worker budget when WP-CLI loads WooCommerce's REST registry.
+    entrypoint: [php, -d, memory_limit=512M, /usr/local/bin/wp, --no-color]
     profiles: [tools]
   web:
     image: nginx:alpine
