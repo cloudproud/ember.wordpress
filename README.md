@@ -54,12 +54,12 @@ plugin removes its recurring event; switching back to WP-Cron restores it. Delet
 when switching back. An empty queue needs no enrollment. The worker reports `accepted`, `dropped`, `reason`
 and `lastSuccess` (Unix seconds). If a check overlaps a drain, the acknowledgement may be temporarily unavailable.
 
-Each HTTP event, trace export and database binding uses a separate encrypted slot. Requests never wait for
+Each HTTP event and trace export uses a separate encrypted slot. Requests never wait for
 network delivery or a lock, but local file operations still cost time. Do not use network mounts.
 Each run attempts up to 64 submissions, 1 MiB or about 3,000 spans, not 64 page views. The 256-slot queue can use about
 49 MiB. Full queues, contention and failed delivery can lose activity. Drains discard submissions older
-than 15 minutes; ciphertext remains if scheduling stops. Delayed or split deliveries may miss live
-database correlation. Use an agent or native sender for busy sites.
+than 15 minutes; ciphertext remains if scheduling stops. Queued delivery does not link a database sensor's
+statements to requests. Use an agent or native sender for that and for busy sites.
 
 A configured queue never falls back to the socket on failure. Disabling instrumentation stops new captures
 for that site, not delivery of pending data. Deactivation cancels the WordPress job and preserves setup
@@ -75,7 +75,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.3.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.5.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -84,7 +84,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.3.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.5.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable

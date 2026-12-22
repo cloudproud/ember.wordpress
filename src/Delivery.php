@@ -117,7 +117,8 @@ final class Delivery
                     return ['good', __('Ember accepted a test span locally', 'ember-wordpress'),
                         __('Check the service in Ember to confirm platform delivery.', 'ember-wordpress')];
                 }
-            } elseif (!$stats['dropped'] && !$stats['spans_dropped']) {
+            } elseif (!$stats['dropped'] && !$stats['spans_dropped']
+                && ($this->queue === null || is_readable($this->queue . '/public'))) { // an unprepared queue takes nothing
                 if ($this->queue !== null) {
                     return $this->queueStatus(false);
                 }

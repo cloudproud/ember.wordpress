@@ -82,7 +82,7 @@ if [[ ${SENSOR:-} == pure || ${SENSOR:-} == cron ]]; then
             file_put_contents("/tmp/shop.key", "emberkey1_" . sodium_bin2base64($wire . hash("crc32b", $wire, true), SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING));'
     fi
     check_delivery() {
-        webuser sh -ec 'grep -q "^event shop http" /tmp/results && grep -q "^span shop" /tmp/results && grep -q "^binding shop" /tmp/results'
+        webuser sh -ec 'grep -q "^event shop http" /tmp/results && grep -q "^span shop" /tmp/results'
     }
 fi
 if [[ ${SENSOR:-} == cron ]]; then

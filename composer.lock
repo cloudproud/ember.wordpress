@@ -4,15 +4,15 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e19284fcdef77361ec3ea4895de72a12",
+    "content-hash": "249f3dfbe5bd5545becd3681be7f540e",
     "packages": [
         {
             "name": "cloudproud/ember.php",
-            "version": "v0.3.0",
+            "version": "v0.5.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/cloudproud/ember.php.git",
-                "reference": "66c25de814dfcf1c8010cedb51907b439cbccf65"
+                "reference": "a05364e89089b13b34574392d11391bada33ceb6"
             },
             "require": {
                 "php": ">=7.4"
@@ -44,7 +44,7 @@
                 "proprietary"
             ],
             "description": "Ember PHP SDK: captures requests and exports spans standalone or through the Ember host agent",
-            "time": "2026-12-21T11:08:37+00:00"
+            "time": "2026-12-22T17:42:12+00:00"
         },
         {
             "name": "paragonie/constant_time_encoding",
