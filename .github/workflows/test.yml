@@ -1,15 +1,21 @@
-name: WordPress
+name: Test
+
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
-  workflow_dispatch:
+  workflow_call:
+
 permissions:
   contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -21,33 +27,24 @@ jobs:
           - {image: 'wordpress:php8.4-fpm', sensor: prepend}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
-        with: {python-version: '3.12'}
+        with:
+          python-version: '3.12'
       - run: pip install -r tests/requirements.txt
-      - run: make test
+      - if: github.ref_type == 'tag'
+        run: make check-version VERSION="$GITHUB_REF_NAME"
+      - run: make lint test
         env:
           WP_IMAGE: ${{ matrix.image }}
           MULTISITE: ${{ matrix.multisite }}
           EXTRAS: ${{ matrix.extras }}
           SENSOR: ${{ matrix.sensor }}
-      - uses: actions/upload-artifact@v7
-        if: matrix.extras == 1
+      - if: github.ref_type == 'tag' && matrix.extras == 1
+        uses: actions/upload-artifact@v7
         with:
-          name: plugin
+          name: packages
           path: dist/ember-wordpress.zip
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with: {name: plugin}
-      - run: |
-          version=$(unzip -p ember-wordpress.zip ember-wordpress/ember-wordpress.php | awk '/^ \* Version:/ {print $3}')
-          test "v$version" = "$GITHUB_REF_NAME"
-          sha256sum ember-wordpress.zip > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Ember for WordPress $GITHUB_REF_NAME" --generate-notes ember-wordpress.zip SHA256SUMS
-        env:
-          GH_TOKEN: ${{ github.token }}
+          if-no-files-found: error
+          compression-level: 0
