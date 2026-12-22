@@ -23,7 +23,7 @@ final class Trace
     /** @param ?string $job the name of a background run, null for an HTTP request */
     public function __construct(Client $client, private readonly ?string $job = null)
     {
-        $this->tracer = $client->tracer('cloudproud.ember.wordpress', '0.3.0');
+        $this->tracer = $client->tracer('cloudproud.ember.wordpress', '0.4.0');
         $this->on('shutdown', $this->finish(...), PHP_INT_MAX);
         if ($job !== null) {
             $this->root = $this->tracer->startSpan('wordpress.job', Span::KIND_INTERNAL, ['ember.job' => $job]);
