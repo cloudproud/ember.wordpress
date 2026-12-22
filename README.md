@@ -136,6 +136,7 @@ On Linux with Git, Make, Docker Compose, PHP, Python 3, OpenSSL, curl, unzip and
 python3 -m venv data/venv
 data/venv/bin/pip install -r tests/requirements.txt
 make build                                      # dist/ember-wordpress.zip
+make lint                                       # composer.json and PHP syntax
 make test PYTHON=data/venv/bin/python           # real WordPress, MariaDB and socket capture
 make test PYTHON=data/venv/bin/python SENSOR=cron
 make test PYTHON=data/venv/bin/python SENSOR=cron EMBER_RECEIVER=/absolute/path/to/ember-receiver

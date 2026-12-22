@@ -1,7 +1,7 @@
 COMPOSER := docker run --rm --user "$$(id -u):$$(id -g)" -e COMPOSER_HOME=/tmp/composer -v "$(CURDIR):/app" composer:2
 STAGE := dist/ember-wordpress
 
-.PHONY: build lint test integration lock
+.PHONY: build lint test check-version lock
 
 lock:
 	$(COMPOSER) update --no-install --no-plugins --no-scripts
@@ -18,8 +18,10 @@ lint:
 	find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
 	php -l ember-wordpress.php && php -l uninstall.php
 
-test: build lint
+test: build
 	bash tests/integration.sh
 
-integration: build
-	bash tests/integration.sh
+# The plugin header's version, which a release tag names.
+check-version:
+	@test "v$$(awk '/^ \* Version:/ {print $$3}' ember-wordpress.php)" = "$(VERSION)" || \
+	  { echo "$(VERSION) is not the version in ember-wordpress.php" >&2; exit 1; }
