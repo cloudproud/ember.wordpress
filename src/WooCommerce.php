@@ -99,6 +99,12 @@ final class WooCommerce
         }, 20);
 
         // Classic AJAX runs at template_redirect, often on the home URL.
+        $trace->on('template_redirect', static function () use ($trace): void {
+            $action = $_GET['wc-ajax'] ?? null;
+            if (is_string($action) && preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $action) && has_action("wc_ajax_$action")) {
+                $trace->route("/wc-ajax:$action");
+            }
+        }, PHP_INT_MIN);
         foreach ([
             'wc_ajax_checkout' => '/checkout',
             'wc_ajax_update_order_review' => '/checkout',

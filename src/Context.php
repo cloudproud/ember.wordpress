@@ -38,40 +38,46 @@ final class Context
 
     public static function database(\Ember\Client $client): void
     {
+        if ($server = self::server()) {
+            [$address, $port] = $server;
+            if ($port === null) {
+                $address = 'unix:' . $address;
+            } else {
+                $address = (str_contains($address, ':') ? "[$address]" : $address) . ':' . $port;
+            }
+            $client->databaseConnection($GLOBALS['wpdb']->dbh->thread_id, $address);
+        }
+    }
+
+    /** @return array{string,?int}|null the host and port, or the socket path, the stock wpdb is connected to */
+    public static function server(): ?array
+    {
         $db = $GLOBALS['wpdb'] ?? null;
         if (!$db instanceof \wpdb || $db::class !== \wpdb::class || !$db->ready
             || !defined('DB_HOST') || $db->dbhost !== DB_HOST) {
-            return;
+            return null;
         }
 
         // Stock wpdb exposes the existing connection via __get(). Never ping or reconnect it.
         $connection = $db->dbh;
         if (!$connection instanceof \mysqli || $connection::class !== \mysqli::class) {
-            return;
+            return null;
         }
         $parts = $db->parse_db_host(DB_HOST);
         if (!$parts) {
-            return;
+            return null;
         }
         [$host, $port, $socket, $ipv6] = $parts;
-        if ($ipv6) {
-            $host = "[$host]";
-        }
 
         // mysqlnd reports the transport and TCP host, but not the port or socket path.
         $info = $connection->host_info;
         if ($info === 'Localhost via UNIX socket' && strcasecmp($host, 'localhost') === 0) {
             $socket ??= ini_get('mysqli.default_socket');
-            if (!$socket || !str_starts_with($socket, '/')) {
-                return;
-            }
-            $server = 'unix:' . $socket;
-        } elseif ($host !== '' && $info === $host . ' via TCP/IP') {
-            $port ??= ini_get('mysqli.default_port');
-            $server = $host . ':' . $port;
-        } else {
-            return;
+            return $socket && str_starts_with($socket, '/') ? [$socket, null] : null;
         }
-        $client->databaseConnection($connection->thread_id, $server);
+        if ($host !== '' && $info === ($ipv6 ? "[$host]" : $host) . ' via TCP/IP') {
+            return [$host, (int) ($port ?? ini_get('mysqli.default_port'))];
+        }
+        return null;
     }
 }

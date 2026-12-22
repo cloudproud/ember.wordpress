@@ -19,7 +19,7 @@ final class Outbound
         }, PHP_INT_MAX);
 
         // A preempted call returns without http_api_debug. Only time calls that proceed.
-        $trace->filter('pre_http_request', static function ($pre, array $args) use ($trace, &$pending): void {
+        $trace->filter('pre_http_request', static function ($pre, array $args, $url) use ($trace, &$pending): void {
             if ($pending === 0) {
                 return;
             }
@@ -32,10 +32,15 @@ final class Outbound
             $index = is_string($method) && strlen($method) <= 7
                 ? array_search(strtoupper($method), self::METHODS, true)
                 : false;
+            $target = is_string($url) ? (wp_parse_url($url) ?: []) : [];
             $trace->begin('http', 'wordpress.http', Span::KIND_CLIENT, [
                 'http.request.method' => $index === false ? '_OTHER' : self::METHODS[$index],
-            ]);
-        }, PHP_INT_MAX, 2);
+            ] + array_filter([
+                'url.scheme' => strtolower($target['scheme'] ?? ''),
+                'server.address' => trim($target['host'] ?? '', '[]'),
+                'server.port' => $target['port'] ?? null,
+            ]));
+        }, PHP_INT_MAX, 3);
 
         $trace->on('http_api_debug', static function ($response, $context) use ($trace): void {
             if ($context === 'response') {

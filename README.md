@@ -99,11 +99,14 @@ evidence before upload; authorized investigations can reveal sealed evidence. Re
 before activation. A server-installed client or extension may capture bodies independently; configure
 `ember.capture_limit=0` there if needed. No connection secrets are stored by this plugin.
 
-The HTTP operation names the PHP entry script. A separate SERVER span uses a fixed route template such as
-`/post/{slug}`, `/wp-json/wp/v2/posts/{id}`, `/wp-admin/admin-ajax.php` or `/checkout`. Unknown REST endpoints
-share `/wp-json/{route}`. The plugin emits at most 64 spans including the root. Child spans cover plugin loading
-after Ember starts, initialization, main query, template handling, REST callbacks, admin, AJAX and HTTP cron.
-Outgoing WordPress HTTP API timing is optional; the plugin records the method, not URLs or payloads.
+The HTTP operation and its SERVER span share one route template, such as `/post/{slug}`,
+`/wp-json/wp/v2/posts/{id}`, `/wp-admin/admin-ajax.php:heartbeat` or `/checkout`. REST templates come from the
+registered route and AJAX and admin-post actions are named only when a handler ran. Unknown REST endpoints share
+`/wp-json/{route}`. A 404 that matched no rewrite rule or REST route is reported as unmatched. An `ember.so`
+without `ember_set_route` keeps naming the PHP entry script. The plugin emits at most 64 spans including the root,
+plus 48 database spans. Child spans cover plugin loading after Ember starts, initialization, main query, template
+handling, REST callbacks, admin, AJAX and HTTP cron. Outgoing WordPress HTTP API timing is optional; the plugin
+records the method, scheme, host and port, not paths, queries or payloads.
 User association is off by default. When enabled it sets `wp:user:<numeric ID>` as principal without replacing
 the operator's actor strategy. User IDs are shared across blogs in a multisite network.
 
@@ -117,8 +120,10 @@ source would need its own accepted sensor mapping, shared vectors and detection 
 
 The plugin misses early bootstrap, full-page cache hits that skip plugins, and PHP scripts outside WordPress.
 It can signal the existing stock mysqli connection when the address is known, not custom drop-ins or later
-reconnects. Actual SQL coverage requires a server-side database sensor. Use the PHP extension for runtime
-activity including file writes and commands. No `SAVEQUERIES`, global hook interception or SQL logging.
+reconnects. Database spans carry the verb, outcome, server address and database name of the first 32 SELECT and
+16 other statements through `wpdb`, never SQL. WordPress reports no duration for them. Actual SQL coverage
+requires a server-side database sensor. Use the PHP extension for runtime activity including file writes and
+commands. No `SAVEQUERIES`, global hook interception or SQL logging.
 
 ## Build and test
 

@@ -17,6 +17,7 @@ final class Trace
     /** @var array<string,list<Span>> */
     private array $open = [];
     private bool $closed = false;
+    private bool $missed = false;
 
     public function __construct(Client $client)
     {
@@ -30,9 +31,15 @@ final class Trace
         $this->on('shutdown', $this->finish(...), PHP_INT_MAX);
     }
 
-    public function route(string $route): void
+    /** Name the HTTP event and its trace alike. $missed: no route matches, unless the response says otherwise. */
+    public function route(string $route, bool $missed = false): void
     {
+        $this->missed = $missed;
         $this->root->setAttribute('http.route', $route);
+        // Absent from older extensions, which keep naming the script.
+        if (function_exists('ember_set_route')) {
+            \ember_set_route($route);
+        }
     }
 
     public function begin(string $key, string $name, int $kind = Span::KIND_INTERNAL, array $attributes = []): void
@@ -63,6 +70,18 @@ final class Trace
         }
     }
 
+    /** A finished statement, outside the limit on other spans. WordPress does not report its duration. */
+    public function statement(array $attributes, int $time, bool $error): void
+    {
+        if (!$this->closed) {
+            $span = $this->tracer->startSpan('wordpress.db', Span::KIND_CLIENT, $attributes, $this->root, $time);
+            if ($error) {
+                $span->setStatus(Span::STATUS_ERROR);
+            }
+            $span->end($time);
+        }
+    }
+
     private function finish(): void
     {
         $this->closed = true;
@@ -74,6 +93,9 @@ final class Trace
             }
         }
         $status = http_response_code() ?: 200;
+        if ($this->missed && ($status === 404 || $status === 405) && function_exists('ember_set_route')) {
+            \ember_set_route('');
+        }
         if ($fatal || $status >= 500) {
             $this->root->setStatus(Span::STATUS_ERROR);
         }

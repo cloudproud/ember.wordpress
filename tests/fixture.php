@@ -3,6 +3,16 @@
 
 defined('ABSPATH') || exit;
 
+add_action('rest_api_init', static function (): void {
+    // A closed endpoint: core never reports the matched route of a refused request.
+    register_rest_route('fixture/v1', '/items/(?P<item>[\\w()-]+)(?:/(?P<part>[a-z]+))?', [
+        'methods' => 'GET', 'callback' => '__return_true', 'permission_callback' => '__return_false',
+    ]);
+});
+add_action('wp_ajax_nopriv_fixture_refresh', static function (): void {
+    wp_send_json_success();
+});
+
 add_action('wp_loaded', static function (): void {
     $scenario = $_GET['fixture'] ?? '';
     if ($scenario === 'baseline') {
@@ -26,6 +36,17 @@ add_action('wp_loaded', static function (): void {
         for ($i = 0; $i < 200; ++$i) {
             do_action('wp_login_failed', 'not_a_user', new WP_Error('invalid_username'));
         }
+        exit('done');
+    }
+    if ($scenario === 'queries') {
+        global $wpdb;
+        $wpdb->suppress_errors();
+        for ($i = 0; $i < 40; ++$i) {
+            $wpdb->query('SELECT 1');
+        }
+        $wpdb->query("INSERT INTO missing (name) VALUES ('private-example')");
+        $other = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
+        $other->query('DELETE FROM missing_elsewhere');
         exit('done');
     }
     if ($scenario === 'bench') {

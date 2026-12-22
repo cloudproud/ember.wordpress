@@ -57,7 +57,7 @@ def request(path, data=None, expected=200):
     return response
 
 
-def trace(path, route=None, data=None, expected=200, required=()):
+def trace(path, route=None, data=None, expected=200, required=(), missed=False):
     response = request(path, data, expected)
     events, spans, signals = [], [], []
     while True:
@@ -84,7 +84,8 @@ def trace(path, route=None, data=None, expected=200, required=()):
     assert all(s[2] == [key] for s in signals), path
     assert any(s[1] == [3] and s[3][0] > 0 and s[4] == [b'db:3306'] for s in signals), 'missing DB binding'
     roots = [s for s in spans if s.kind == 2]
-    assert len(roots) == 1 and len(spans) <= 64, (path, len(roots), len(spans))
+    assert len(roots) == 1 and len([s for s in spans if s.name != 'wordpress.db']) <= 64 and len(spans) <= 112, (
+        path, len(roots), len(spans))
     root = roots[0]
     assert root.trace_id.hex().encode() == key and not root.parent_span_id
     assert all(s.trace_id == root.trace_id and (s is root or s.parent_span_id == root.span_id) for s in spans)
@@ -93,11 +94,20 @@ def trace(path, route=None, data=None, expected=200, required=()):
     assert attrs['http.request.method'] == response.request.method
     if route:
         assert attrs['http.route'] == route, (path, attrs['http.route'])
+        if os.getenv('SENSOR') != 'extension':
+            # A router miss keeps the script. Everything else names the event and its trace alike.
+            named = '/index.php' if missed else route
+            assert event[7] == [f'{response.request.method} {named}'.encode()], (path, event[7])
+            assert event[8] == ([1] if missed else []), (path, 'unmatched', event[8])
     names = {s.name for s in spans}
     assert set(required) <= names, (path, set(required) - names, names)
     assert not any(b'private-example' in s.SerializeToString() for s in spans)
     assert key not in response.content and key.decode() not in str(response.headers)
     return response, event, spans
+
+
+def attributes(span):
+    return {a.key: a.value.string_value or a.value.int_value for a in span.attributes}
 
 
 def bench():
@@ -243,16 +253,30 @@ if mode == 'active':
     trace('/', '/', required=['wordpress.main_query', 'wordpress.template'])
     trace('/?s=private-example', '/search')
     trace('/?rest_route=/wp/v2/posts/1', '/wp-json/wp/v2/posts/{id}', expected=(200, 404), required=['wordpress.rest.callback'])
-    trace('/?rest_route=/private-example/98765', '/wp-json/{route}', expected=404)
+    trace('/?rest_route=/private-example/98765', '/wp-json/{route}', expected=404, missed=True)
+    trace('/?rest_route=/fixture/v1/items/private-example', '/wp-json/fixture/v1/items/{item}{*}', expected=401)
+    trace('/?p=98765', '/404', expected=404)
+    trace('/xmlrpc.php', '/xmlrpc.php', '<methodCall/>')
     trace('/wp-admin/admin-ajax.php', '/wp-admin/admin-ajax.php', expected=400, required=['wordpress.ajax'])
+    trace('/wp-admin/admin-ajax.php?action=private-example', '/wp-admin/admin-ajax.php', expected=400)
+    trace('/wp-admin/admin-ajax.php', '/wp-admin/admin-ajax.php:fixture_refresh', {'action': 'fixture_refresh'})
+    _, _, spans = trace('/?fixture=queries')
+    database = {'db.system.name': 'mariadb', 'server.address': 'db', 'server.port': 3306, 'db.namespace': 'wordpress'}
+    queries = [(attributes(s), s.status.code) for s in spans if s.name == 'wordpress.db']
+    assert all(s.kind == 3 and s.end_time_unix_nano == s.start_time_unix_nano for s in spans if s.name == 'wordpress.db')
+    assert queries.count((database | {'db.operation.name': 'SELECT'}, 0)) == 32, queries
+    assert (database | {'db.operation.name': 'INSERT'}, 2) in queries, queries
+    # Another wpdb can serve another host: no address, and its failure is not visible.
+    assert ({'db.system.name': 'mariadb', 'db.operation.name': 'DELETE'}, 0) in queries, queries
     trace('/wp-cron.php', '/wp-cron.php', required=['wordpress.cron'])
     _, _, spans = trace('/?fixture=failure', expected=503)
     assert next(s for s in spans if s.kind == 2).status.code == 2
     _, _, spans = trace('/?fixture=limit')
-    assert len(spans) == 64
+    assert len([s for s in spans if s.name != 'wordpress.db']) == 64
     _, _, spans = trace('/?fixture=nested', required=['wordpress.http'])
-    outbound = [s for s in spans if s.kind == 3]
-    assert len(outbound) == 1 and outbound[0].status.code == 0
+    outbound = [s for s in spans if s.name == 'wordpress.http']
+    assert len(outbound) == 1 and outbound[0].kind == 3 and outbound[0].status.code == 0
+    assert attributes(outbound[0]) == {'http.request.method': 'GET', 'url.scheme': 'http', 'server.address': 'web'}
     _, event, spans = trace('/wp-login.php', '/wp-login.php', {'log': 'private-example', 'pwd': 'private-example'},
                             required=['wordpress.login.failed'])
     assert not event[11] and not any(fields(part)[5] for part in event[9] if fields(part)[1] == [b'body'])
@@ -267,7 +291,7 @@ if mode == 'active':
     trace('/wp-admin/options.php', data={'option_page': 'ember-wordpress', 'action': 'update', '_wpnonce': settings,
           '_wp_http_referer': page, 'ember_wordpress[enabled]': '1', 'ember_wordpress[principal]': '1'}, expected=302)
     _, event, spans = trace('/?fixture=nested')
-    assert event[11] == [b'wp:user:1'] and not any(s.kind == 3 for s in spans)
+    assert event[11] == [b'wp:user:1'] and not any(s.name == 'wordpress.http' for s in spans)
     if os.getenv('MULTISITE') == '1':
         _, event, _ = trace('/second/', '/')
         assert not event[11], 'network activation must preserve per-site settings'
@@ -280,6 +304,7 @@ elif mode == 'commerce':
     trace(f'/?page_id={catalog["cart"]}', '/cart', expected=(200, 301))
     trace(f'/?page_id={catalog["checkout"]}', '/checkout', expected=(200, 301, 302))
     trace('/?rest_route=/wc/store/v1/cart', '/wp-json/wc/store/v1/cart')
+    trace('/?wc-ajax=get_refreshed_fragments', '/wc-ajax:get_refreshed_fragments')
     trace('/?wc-ajax=add_to_cart', '/cart', {'product_id': product, 'quantity': 1}, required=['woocommerce.cart.add'])
     login()
     nonce, _, _ = trace('/?fixture=nonce')

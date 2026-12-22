@@ -63,6 +63,7 @@ final class Plugin
             $delivery->attach($client, $trace, $preloaded);
             Lifecycle::register($trace);
             Activity::register($trace);
+            Database::register($trace);
             $trace->on('plugins_loaded', static function () use ($trace): void {
                 if (defined('WC_VERSION')) {
                     WooCommerce::register($trace);
