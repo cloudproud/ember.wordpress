@@ -23,14 +23,16 @@ final class Plugin
             }
             $host = Connection::hostConfigured($config);
             Scheduler::register($file, $host);
-            if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' || !isset($_SERVER['REQUEST_METHOD'])) {
+            $cron = Cron::hooks();
+            $cli = PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' || !isset($_SERVER['REQUEST_METHOD']);
+            if ($cli && !$cron) {
                 return;
             }
 
             $connection = Connection::current();
             $settings = (array) get_option(self::OPTION, self::DEFAULTS) + self::DEFAULTS;
             $delivery = new Delivery($host, $connection);
-            if (is_admin()) {
+            if (!$cli && is_admin()) {
                 Admin::register($file, $settings, $delivery);
                 add_action('admin_post_ember_connection', static fn() => Connection::handle($host));
                 // Never capture the connection form, even when the submitted key is invalid.
@@ -39,8 +41,15 @@ final class Plugin
                     return;
                 }
             }
-            if (!$settings['enabled'] || (!$host && $connection && wp_doing_cron())) {
+            if (!$settings['enabled']) {
                 return;
+            }
+            if ($cron !== null && !$host && $connection) {
+                // Capturing a run that only drains the queue would refill it every time.
+                if (!array_diff($cron, [Scheduler::HOOK])) {
+                    return;
+                }
+                Scheduler::allowCapturedDrain();
             }
 
             $client = Client::current();
@@ -59,9 +68,12 @@ final class Plugin
             if (Client::current() !== $client || $client->requestId() === null) {
                 return;
             }
-            $trace = new Trace($client);
+            $trace = new Trace($client, $cli ? Cron::JOB : null);
             $delivery->attach($client, $trace, $preloaded);
-            Lifecycle::register($trace);
+            if (!$cli) {
+                Lifecycle::register($trace);
+            }
+            Cron::register($trace, array_diff($cron ?? [], [Scheduler::HOOK]));
             Activity::register($trace);
             Database::register($trace);
             $trace->on('plugins_loaded', static function () use ($trace): void {

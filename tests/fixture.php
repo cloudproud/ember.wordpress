@@ -9,6 +9,11 @@ add_action('rest_api_init', static function (): void {
         'methods' => 'GET', 'callback' => '__return_true', 'permission_callback' => '__return_false',
     ]);
 });
+foreach (['fixture_sync', 'fixture_export_48213'] as $hook) {
+    add_action($hook, static function (): void {
+        $GLOBALS['wpdb']->query('DELETE FROM ' . $GLOBALS['wpdb']->options . " WHERE option_name = 'private-example'");
+    });
+}
 add_action('wp_ajax_nopriv_fixture_refresh', static function (): void {
     wp_send_json_success();
 });
@@ -33,8 +38,20 @@ add_action('wp_loaded', static function (): void {
         exit('done');
     }
     if ($scenario === 'limit') {
-        for ($i = 0; $i < 200; ++$i) {
+        for ($i = 0; $i < 600; ++$i) {
             do_action('wp_login_failed', 'not_a_user', new WP_Error('invalid_username'));
+        }
+        exit('done');
+    }
+    if ($scenario === 'schedule') {
+        foreach (['fixture_sync', 'fixture_export_48213'] as $hook) {
+            wp_schedule_single_event(time() - 1, $hook, ['private-example']);
+        }
+        exit('done');
+    }
+    if ($scenario === 'loop') {
+        for ($i = 0; $i < 600; ++$i) {
+            $GLOBALS['wpdb']->query('SELECT 1');
         }
         exit('done');
     }

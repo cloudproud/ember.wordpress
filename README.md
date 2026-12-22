@@ -41,7 +41,7 @@ sharing the account can access its files. Use a host-managed agent instead on un
 
 WP-Cron schedules the first drain after 30 seconds, then every five minutes. It depends on visits that reach
 WordPress. A separate cron request runs the worker, not the visitor's request. When using the managed
-queue, the plugin skips cron traffic and the connection form. No credentials enter scheduled event arguments.
+queue, the plugin skips the connection form and cron runs that only drain the queue. No credentials enter scheduled event arguments.
 A quiet or fully cached site can miss the 15-minute delivery window. Site Health warns about disabled or
 overdue cron, failed delivery, an aging backlog and queues at least three quarters full.
 
@@ -56,7 +56,7 @@ and `lastSuccess` (Unix seconds). If a check overlaps a drain, the acknowledgeme
 
 Each HTTP event, trace export and database binding uses a separate encrypted slot. Requests never wait for
 network delivery or a lock, but local file operations still cost time. Do not use network mounts.
-Each run attempts up to 64 submissions or 1 MiB, not 64 page views. The 256-slot queue can use about
+Each run attempts up to 64 submissions, 1 MiB or about 3,000 spans, not 64 page views. The 256-slot queue can use about
 49 MiB. Full queues, contention and failed delivery can lose activity. Drains discard submissions older
 than 15 minutes; ciphertext remains if scheduling stops. Delayed or split deliveries may miss live
 database correlation. Use an agent or native sender for busy sites.
@@ -103,10 +103,13 @@ The HTTP operation and its SERVER span share one route template, such as `/post/
 `/wp-json/wp/v2/posts/{id}`, `/wp-admin/admin-ajax.php:heartbeat` or `/checkout`. REST templates come from the
 registered route and AJAX and admin-post actions are named only when a handler ran. Unknown REST endpoints share
 `/wp-json/{route}`. A 404 that matched no rewrite rule or REST route is reported as unmatched. An `ember.so`
-without `ember_set_route` keeps naming the PHP entry script. The plugin emits at most 64 spans including the root,
-plus 48 database spans. Child spans cover plugin loading after Ember starts, initialization, main query, template
-handling, REST callbacks, admin, AJAX and HTTP cron. Outgoing WordPress HTTP API timing is optional; the plugin
-records the method, scheme, host and port, not paths, queries or payloads.
+without `ember_set_route` keeps naming the PHP entry script. The plugin emits at most 512 spans including the root,
+the last 64 reserved for others than database spans. Child spans cover plugin loading after Ember starts, initialization, main query, template
+handling, REST callbacks, admin, AJAX and each scheduled hook. `wp-cron.php` is an HTTP request. A
+`wp cron event run` in WP-CLI is recorded as the background job `wp-cron`, without an HTTP event. Hooks go by name,
+with long numbers and hashes in it replaced, never by arguments. Other WP-CLI commands are not recorded.
+Outgoing WordPress HTTP API timing is optional; the plugin records the method, scheme, host and port, not
+paths, queries or payloads.
 User association is off by default. When enabled it sets `wp:user:<numeric ID>` as principal without replacing
 the operator's actor strategy. User IDs are shared across blogs in a multisite network.
 
@@ -120,8 +123,8 @@ source would need its own accepted sensor mapping, shared vectors and detection 
 
 The plugin misses early bootstrap, full-page cache hits that skip plugins, and PHP scripts outside WordPress.
 It can signal the existing stock mysqli connection when the address is known, not custom drop-ins or later
-reconnects. Database spans carry the verb, outcome, server address and database name of the first 32 SELECT and
-16 other statements through `wpdb`, never SQL. WordPress reports no duration for them. Actual SQL coverage
+reconnects. Database spans carry the verb, outcome, server address and database name of statements through
+`wpdb`, never SQL. WordPress reports no duration for them. Actual SQL coverage
 requires a server-side database sensor. Use the PHP extension for runtime activity including file writes and
 commands. No `SAVEQUERIES`, global hook interception or SQL logging.
 

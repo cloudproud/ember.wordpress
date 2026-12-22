@@ -10,7 +10,8 @@ use Throwable;
 /** A bounded, flat invocation. No user-derived names or attributes enter this API. */
 final class Trace
 {
-    private const LIMIT = 64;
+    private const LIMIT = 512; // Database spans and the root included.
+    private const RESERVED = 64; // Never for database spans: one checkout runs hundreds before its last markers.
     private Tracer $tracer;
     private Span $root;
     private int $count = 1;
@@ -19,21 +20,29 @@ final class Trace
     private bool $closed = false;
     private bool $missed = false;
 
-    public function __construct(Client $client)
+    /** @param ?string $job the name of a background run, null for an HTTP request */
+    public function __construct(Client $client, private readonly ?string $job = null)
     {
         $this->tracer = $client->tracer('cloudproud.ember.wordpress', '0.3.0');
+        $this->on('shutdown', $this->finish(...), PHP_INT_MAX);
+        if ($job !== null) {
+            $this->root = $this->tracer->startSpan('wordpress.job', Span::KIND_INTERNAL, ['ember.job' => $job]);
+            return;
+        }
         $method = strlen($_SERVER['REQUEST_METHOD']) <= 7 ? strtoupper($_SERVER['REQUEST_METHOD']) : '_OTHER';
         $methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'CONNECT', 'TRACE'];
         $this->root = $this->tracer->startSpan('wordpress.request', Span::KIND_SERVER, [
             'http.request.method' => in_array($method, $methods, true) ? $method : '_OTHER',
             'http.route' => '/index.php',
         ], null, isset($_SERVER['REQUEST_TIME_FLOAT']) ? (int) ($_SERVER['REQUEST_TIME_FLOAT'] * 1e9) : null);
-        $this->on('shutdown', $this->finish(...), PHP_INT_MAX);
     }
 
     /** Name the HTTP event and its trace alike. $missed: no route matches, unless the response says otherwise. */
     public function route(string $route, bool $missed = false): void
     {
+        if ($this->job !== null) {
+            return;
+        }
         $this->missed = $missed;
         $this->root->setAttribute('http.route', $route);
         // Absent from older extensions, which keep naming the script.
@@ -70,10 +79,11 @@ final class Trace
         }
     }
 
-    /** A finished statement, outside the limit on other spans. WordPress does not report its duration. */
+    /** A finished statement. WordPress does not report its duration. */
     public function statement(array $attributes, int $time, bool $error): void
     {
-        if (!$this->closed) {
+        if (!$this->closed && $this->count < self::LIMIT - self::RESERVED) {
+            ++$this->count;
             $span = $this->tracer->startSpan('wordpress.db', Span::KIND_CLIENT, $attributes, $this->root, $time);
             if ($error) {
                 $span->setStatus(Span::STATUS_ERROR);
@@ -91,6 +101,13 @@ final class Trace
             while ($this->open[$key]) {
                 $this->end($key, $fatal);
             }
+        }
+        if ($this->job !== null) {
+            if ($fatal) {
+                $this->root->setStatus(Span::STATUS_ERROR);
+            }
+            $this->root->end();
+            return;
         }
         $status = http_response_code() ?: 200;
         if ($this->missed && ($status === 404 || $status === 405) && function_exists('ember_set_route')) {

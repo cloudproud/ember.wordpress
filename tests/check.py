@@ -57,8 +57,7 @@ def request(path, data=None, expected=200):
     return response
 
 
-def trace(path, route=None, data=None, expected=200, required=(), missed=False):
-    response = request(path, data, expected)
+def collect():
     events, spans, signals = [], [], []
     while True:
         raw = queue.get(timeout=3)
@@ -78,14 +77,30 @@ def trace(path, route=None, data=None, expected=200, required=(), missed=False):
             for resource in export.resource_spans:
                 for scope in resource.scope_spans:
                     spans.extend(scope.spans)
+    return events, spans, signals
+
+
+def job(*command):
+    subprocess.run(['docker', 'compose', '-f', 'tests/compose.yml', 'run', '-T', '--rm', '--no-deps', 'cli', *command],
+                   check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    events, spans, _ = collect()
+    assert not events and not any(b'private-example' in s.SerializeToString() for s in spans)
+    root, = [s for s in spans if not s.parent_span_id]
+    assert root.kind == 1 and all(s is root or s.parent_span_id == root.span_id for s in spans)
+    assert attributes(root) == {'ember.job': 'wp-cron'}
+    return spans
+
+
+def trace(path, route=None, data=None, expected=200, required=(), missed=False):
+    response = request(path, data, expected)
+    events, spans, signals = collect()
     assert len(events) == 1 and [s[1][0] for s in signals].count(1) == 1, path
     event = events[0]
     key = event[12][0]
     assert all(s[2] == [key] for s in signals), path
     assert any(s[1] == [3] and s[3][0] > 0 and s[4] == [b'db:3306'] for s in signals), 'missing DB binding'
     roots = [s for s in spans if s.kind == 2]
-    assert len(roots) == 1 and len([s for s in spans if s.name != 'wordpress.db']) <= 64 and len(spans) <= 112, (
-        path, len(roots), len(spans))
+    assert len(roots) == 1 and len(spans) <= 512, (path, len(roots), len(spans))
     root = roots[0]
     assert root.trace_id.hex().encode() == key and not root.parent_span_id
     assert all(s.trace_id == root.trace_id and (s is root or s.parent_span_id == root.span_id) for s in spans)
@@ -211,6 +226,8 @@ if mode in ('pure', 'acknowledged', 'cron'):
         result = request(page, {'_wpnonce': form_nonce(settings, 'ember_probe'), 'ember_probe': '1'}).text
         assert 'Ember queued a test span locally' in result and 'Ember last acknowledged a batch' not in result
         assert 'Automatic WP-Cron is disabled' in result
+        # Core's own jobs are captured, for the next drain. A run that only drains is not, so the queue ends empty.
+        request('/wp-cron.php')
         cron_state('due')
         request('/wp-cron.php')
         cron_state('drained')
@@ -264,15 +281,25 @@ if mode == 'active':
     database = {'db.system.name': 'mariadb', 'server.address': 'db', 'server.port': 3306, 'db.namespace': 'wordpress'}
     queries = [(attributes(s), s.status.code) for s in spans if s.name == 'wordpress.db']
     assert all(s.kind == 3 and s.end_time_unix_nano == s.start_time_unix_nano for s in spans if s.name == 'wordpress.db')
-    assert queries.count((database | {'db.operation.name': 'SELECT'}, 0)) == 32, queries
+    assert queries.count((database | {'db.operation.name': 'SELECT'}, 0)) >= 40, queries
     assert (database | {'db.operation.name': 'INSERT'}, 2) in queries, queries
     # Another wpdb can serve another host: no address, and its failure is not visible.
     assert ({'db.system.name': 'mariadb', 'db.operation.name': 'DELETE'}, 0) in queries, queries
-    trace('/wp-cron.php', '/wp-cron.php', required=['wordpress.cron'])
+    hooks = ['wordpress.cron.fixture_sync', 'wordpress.cron.fixture_export_{id}']
+    trace('/?fixture=schedule')
+    trace('/wp-cron.php', '/wp-cron.php', required=['wordpress.cron', *hooks])
+    if not os.getenv('SENSOR'):  # The CLI container has no prepended client or extension.
+        trace('/?fixture=schedule')
+        spans = job('cron', 'event', 'run', 'fixture_sync', 'fixture_export_48213')
+        assert set(hooks) <= {s.name for s in spans}
+        assert [attributes(s).get('db.operation.name') for s in spans].count('DELETE') >= 2
     _, _, spans = trace('/?fixture=failure', expected=503)
     assert next(s for s in spans if s.kind == 2).status.code == 2
     _, _, spans = trace('/?fixture=limit')
-    assert len([s for s in spans if s.name != 'wordpress.db']) == 64
+    assert len(spans) == 512
+    _, _, spans = trace('/?fixture=loop')
+    # Statements leave room for what the request does after them.
+    assert len([s for s in spans if s.name == 'wordpress.db']) > 400 and len(spans) < 512
     _, _, spans = trace('/?fixture=nested', required=['wordpress.http'])
     outbound = [s for s in spans if s.name == 'wordpress.http']
     assert len(outbound) == 1 and outbound[0].kind == 3 and outbound[0].status.code == 0

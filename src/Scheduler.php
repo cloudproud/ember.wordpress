@@ -10,9 +10,17 @@ use Throwable;
 /** One argument-free job on the main site, even when every blog produces activity. */
 final class Scheduler
 {
-    private const HOOK = 'ember_wordpress_drain';
+    public const HOOK = 'ember_wordpress_drain';
     private const INTERVAL = 'ember_five_minutes';
     private const FAILURE = 'ember_wordpress_delivery_failure';
+
+    private static bool $captured = false;
+
+    /** This process is a captured cron run, not a visitor's request: the drain may take its time here. */
+    public static function allowCapturedDrain(): void
+    {
+        self::$captured = true;
+    }
 
     public static function register(string $file, bool $host): void
     {
@@ -71,7 +79,7 @@ final class Scheduler
 
     private static function drain(): void
     {
-        if (Client::current() || (!wp_doing_cron() && !(defined('WP_CLI') && WP_CLI))) {
+        if ((Client::current() && !self::$captured) || (!wp_doing_cron() && !(defined('WP_CLI') && WP_CLI))) {
             return;
         }
         $connection = Connection::current();
