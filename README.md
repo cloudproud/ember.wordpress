@@ -75,7 +75,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.5.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.6.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -84,7 +84,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.5.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.6.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
@@ -116,7 +116,7 @@ the operator's actor strategy. User IDs are shared across blogs in a multisite n
 Login results, password resets, account and role changes, publishing, plugin and theme changes, updates and
 selected settings changes are fixed trace markers. WooCommerce adds product, cart, checkout and shop routes,
 cart totals, order and refund saves, Store API, payment and refund activity. Gateway markers indicate workflow
-steps, not provider latency or settlement. Span names are keyed in redacted traces. These are **not** an audit
+steps, not provider latency or settlement. Ember reads the names of markers and hooks. These are **not** an audit
 log or a new sensor source. Framework hooks cannot attest to all runtime activity. A distinct `wordpress`
 source would need its own accepted sensor mapping, shared vectors and detection rules; existing `http` and
 `trace` support these workflows without a wire change.
