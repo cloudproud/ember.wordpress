@@ -3,7 +3,7 @@
 Capture WordPress HTTP requests and correlate them with WordPress and WooCommerce spans in Ember. Requires
 WordPress 6.8+ and 64-bit PHP 8.2+. The ZIP includes the PHP SDK and scheduled worker. On shared hosting
 you can run without an agent, native library, FFI, Composer or a permanent background process.
-Do not publish this private distribution to WordPress.org.
+Do not publish this distribution to WordPress.org.
 
 ## Install
 
@@ -154,4 +154,4 @@ extension must match the image's PHP ABI. `SENSOR=pure` tests offline delivery f
 Ember’s Linux `edge-native` example `ember-receiver` to verify signed HTTP, spans, bindings and the
 acknowledgement in WordPress. Use `make lock` only when updating dependencies. Composer pins the public
 SDK release and its worker dependencies in `composer.lock`. Push a matching `v` version tag to test and
-release the ZIP and checksum in this private repository.
+release the ZIP and checksum in this repository.
