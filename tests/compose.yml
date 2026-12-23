@@ -12,6 +12,9 @@ x-wordpress: &wordpress
     if (is_file('/run/ember/queue-dir')) {
         define('EMBER_PHP_QUEUE', trim(file_get_contents('/run/ember/queue-dir')));
     }
+    if (is_file('/run/ember/redact')) {
+        define('EMBER_REDACT', file_get_contents('/run/ember/redact'));
+    }
 services:
   db:
     image: mariadb:11.4

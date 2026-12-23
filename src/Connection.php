@@ -32,6 +32,19 @@ final class Connection
         return defined('EMBER_API_URL') && is_string(EMBER_API_URL) ? trim(EMBER_API_URL) : '';
     }
 
+    /** The wp-config.php rules for the values to remove before sealing. An unusable constant must stop delivery. */
+    public static function redact(): string
+    {
+        return defined('EMBER_REDACT') ? (is_string(EMBER_REDACT) ? trim(EMBER_REDACT) : '!') : '';
+    }
+
+    /** The wp-config.php path of the HMAC key for user IDs and client addresses, under the same terms. */
+    public static function identityKeyFile(): string
+    {
+        return defined('EMBER_IDENTITY_KEY_FILE')
+            ? (is_string(EMBER_IDENTITY_KEY_FILE) ? trim(EMBER_IDENTITY_KEY_FILE) : 'invalid') : '';
+    }
+
     public static function canManage(): bool
     {
         return current_user_can('manage_options') && (!is_multisite()
@@ -117,9 +130,10 @@ final class Connection
     {
         $args = [dirname(__DIR__) . '/vendor/bin/ember-php', 'drain', Storage::queue($connection['id']),
             Storage::keyFile($connection['id']), $connection['service']];
-        if (self::apiUrl() !== '') {
-            $args[] = self::apiUrl();
+        $settings = [self::apiUrl(), self::redact(), self::identityKeyFile()];
+        while ($settings && end($settings) === '') {
+            array_pop($settings);
         }
-        return 'php ' . implode(' ', array_map('escapeshellarg', $args));
+        return 'php ' . implode(' ', array_map('escapeshellarg', [...$args, ...$settings]));
     }
 }

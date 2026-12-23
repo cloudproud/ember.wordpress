@@ -21,6 +21,12 @@ final class Plugin
             if (Connection::apiUrl() !== '') {
                 $config->apiUrl = Connection::apiUrl();
             }
+            if (Connection::redact() !== '') {
+                $config->redact = Connection::redact();
+            }
+            if (Connection::identityKeyFile() !== '') {
+                $config->identityKeyFile = Connection::identityKeyFile();
+            }
             $host = Connection::hostConfigured($config);
             Scheduler::register($file, $host);
             $cron = Cron::hooks();

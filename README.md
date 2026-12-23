@@ -45,6 +45,31 @@ queue, the plugin skips the connection form and cron runs that only drain the qu
 A quiet or fully cached site can miss the 15-minute delivery window. Site Health warns about disabled or
 overdue cron, failed delivery, an aging backlog and queues at least three quarters full.
 
+### Redact values
+
+Values you name are replaced by `[redacted]` before the worker hashes, seals or sends anything. Set them in
+`wp-config.php`:
+
+| constant | value |
+|---|---|
+| `EMBER_REDACT` | rules, separated by commas or spaces |
+| `EMBER_IDENTITY_KEY_FILE` | absolute path of a file with 32 to 1,024 bytes of secret text |
+
+```php
+define('EMBER_REDACT', 'query.*, !query.page, header.referer');
+define('EMBER_IDENTITY_KEY_FILE', '/home/shop/ember-identity.key');
+```
+
+`!` keeps what a rule matches and the last matching rule wins. Values under secret names such as `password`, `token` or
+`api_key` are left out of the sealed evidence without any rule. With an identity key, user IDs and client addresses
+leave as keyed hashes that only you can recompute; keep the file outside the web root and readable by PHP. The
+[PHP SDK](https://github.com/cloudproud/ember.php#redact-values) describes the rules and the hashes in full.
+
+The constants apply to WP-Cron, the external scheduler command and a standalone sender from `php.ini`. Copy the
+displayed command again after you change them. A worker you set up yourself for `EMBER_PHP_QUEUE` takes them as
+arguments. The host agent, `ember.so` and an existing client ignore them: set the rules there. Invalid settings stop
+delivery, not the site: Site Health names them for WP-Cron, and an external job reports the `reason` `redaction`.
+
 ### External scheduler
 
 Choose **External scheduler** under **Settings → Ember** when visits are infrequent, loopbacks are blocked
@@ -75,7 +100,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.6.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.7.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -84,7 +109,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.6.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.7.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
@@ -94,7 +119,8 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 Plugin-managed capture omits request body bytes. The SDK still captures request paths, query strings, headers,
 client addresses, body size, response status and size. Authorization and Cookie values are replaced by their
-lengths. Other headers and query strings can contain sensitive data. The local sender hashes identities and seals
+lengths, and values under secret names are left out of the evidence. Other headers and query strings can contain
+sensitive data: [redact](#redact-values) what must not leave the site. The local sender hashes identities and seals
 evidence before upload; authorized investigations can reveal sealed evidence. Review the site's privacy obligations
 before activation. A server-installed client or extension may capture bodies independently; configure
 `ember.capture_limit=0` there if needed. No connection secrets are stored by this plugin.

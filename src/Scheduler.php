@@ -88,7 +88,8 @@ final class Scheduler
         }
         try {
             $id = $connection['id'];
-            $worker = new Worker(Storage::queue($id), Storage::keyFile($id), $connection['service'], apiUrl: Connection::apiUrl());
+            $worker = new Worker(Storage::queue($id), Storage::keyFile($id), $connection['service'], apiUrl: Connection::apiUrl(),
+                redact: Connection::redact(), identityKeyFile: Connection::identityKeyFile());
             $report = $worker->runOnce();
             if ($report['reason'] === 'ok' && !$report['dropped']) {
                 delete_site_option(self::FAILURE);
@@ -123,6 +124,7 @@ final class Scheduler
                 $warnings[] = match ($failure) {
                     'registration', 'rejected' => __('Delivery failed. Check the connection key, service name and access to Ember.', 'ember-wordpress'),
                     'configuration' => __('The worker could not open the queue or credential. Check file permissions and PHP requirements.', 'ember-wordpress'),
+                    'redaction' => __('Delivery stopped: check EMBER_REDACT and EMBER_IDENTITY_KEY_FILE in wp-config.php.', 'ember-wordpress'),
                     'invalid' => __('The worker discarded expired or invalid activity. Use the external scheduler if visits are infrequent.', 'ember-wordpress'),
                     default => __('The worker could not deliver a batch. Check connectivity and the next scheduled run.', 'ember-wordpress'),
                 };

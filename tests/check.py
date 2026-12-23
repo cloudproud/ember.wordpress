@@ -229,11 +229,20 @@ if mode in ('pure', 'acknowledged', 'cron'):
         # Core's own jobs are captured, for the next drain. A run that only drains is not, so the queue ends empty.
         request('/wp-cron.php')
         cron_state('due')
+        # Invalid redaction stops the drain before it takes anything from the queue, not the site.
+        rules = run / 'redact'
+        rules.write_text('!')
+        request('/wp-cron.php')
+        assert 'check EMBER_REDACT' in request(page).text
+        assert signature(request('/?fixture=baseline', expected=202)) == expected
+        rules.write_text('query.s, header.referer')
+        cron_state('due')
         request('/wp-cron.php')
         cron_state('drained')
         # The schedule POST must leave the drained queue empty, before the next admin GET.
         settings = manage(result, 'schedule', scheduler='external')
         assert 'vendor/bin/ember-php' in settings and 'connection.key' in settings and 'drain' in settings
+        assert 'query.s, header.referer' in settings and 'check EMBER_REDACT' not in settings
         settings = manage(settings, 'schedule', scheduler='wp')
         assert ('Ember last acknowledged a batch' in settings) == bool(os.getenv('EMBER_RECEIVER'))
         if os.getenv('MULTISITE') == '1':
