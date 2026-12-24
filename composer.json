@@ -18,7 +18,7 @@
     ],
     "require": {
         "php": ">=8.2",
-        "cloudproud/ember.php": "0.7.0",
+        "cloudproud/ember.php": "0.9.0",
         "phpseclib/phpseclib": "^3.0.49"
     },
     "autoload": {"psr-4": {"Cloudproud\\EmberWordPress\\": "src/"}},

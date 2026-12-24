@@ -112,7 +112,8 @@ def trace(path, route=None, data=None, expected=200, required=(), missed=False):
         if os.getenv('SENSOR') != 'extension':
             # A router miss keeps the script. Everything else names the event and its trace alike.
             named = '/index.php' if missed else route
-            assert event[7] == [f'{response.request.method} {named}'.encode()], (path, event[7])
+            operation = [(p[1][0], p[2][0]) for p in map(fields, event[19])]
+            assert operation == [(b'method', response.request.method.encode()), (b'route', named.encode())], (path, operation)
             assert event[8] == ([1] if missed else []), (path, 'unmatched', event[8])
     names = {s.name for s in spans}
     assert set(required) <= names, (path, set(required) - names, names)
