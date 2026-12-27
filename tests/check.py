@@ -28,6 +28,7 @@ ready = threading.Event()
 session = requests.Session()
 session.trust_env = False
 queue = Queue()
+orders = set()
 address = str(run / 'ember.sock')
 
 
@@ -105,6 +106,11 @@ def job(*command):
     return spans
 
 
+def permalinks(structure):
+    subprocess.run(['docker', 'compose', '-f', 'tests/compose.yml', 'run', '-T', '--rm', '--no-deps', 'cli', 'rewrite', 'structure', structure],
+                   check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
 def trace(path, route=None, data=None, expected=200, required=(), missed=False):
     response = request(path, data, expected)
     events, spans, signals = collect()
@@ -113,6 +119,9 @@ def trace(path, route=None, data=None, expected=200, required=(), missed=False):
     if os.getenv('SENSOR') != 'extension':
         broken = check_event(protojson(event))
         assert not broken, (path, 'breaks the operation standard', broken)
+        orders.add(dict((p[1][0], p[2][0]) for p in map(fields, event[21])).get(b'http.headers'))
+        assert len(orders) == 1 and None not in orders, (path, 'one client, one order of headers', orders)
+        assert 0 < event[22][0] < 15e6, (path, 'duration', event[22])
     key = event[12][0]
     assert all(s[2] == [key] for s in signals), path
     assert any(s[1] == [3] and s[3][0] > 0 and s[4] == [b'db:3306'] for s in signals), 'missing DB binding'
@@ -127,8 +136,8 @@ def trace(path, route=None, data=None, expected=200, required=(), missed=False):
     if route:
         assert attrs['http.route'] == route, (path, attrs['http.route'])
         if os.getenv('SENSOR') != 'extension':
-            # A router miss keeps the script. Everything else names the event and its trace alike.
-            named = '/index.php' if missed else route
+            # A router miss goes by its path. Everything else names the event and its trace alike.
+            named = path.split('?')[0] if missed else route
             operation = [(p[1][0], p[2][0]) for p in map(fields, event[19])]
             assert operation == [(b'method', response.request.method.encode()), (b'route', named.encode())], (path, operation)
             assert event[8] == ([1] if missed else []), (path, 'unmatched', event[8])
@@ -300,6 +309,15 @@ if mode == 'active':
     trace('/?rest_route=/private-example/98765', '/wp-json/{route}', expected=404, missed=True)
     trace('/?rest_route=/fixture/v1/items/private-example', '/wp-json/fixture/v1/items/{item}{*}', expected=401)
     trace('/?p=98765', '/404', expected=404)
+    # The rules of pages and top-level posts match any path, so a scan would be one route.
+    for structure in ('/%postname%/', '/%year%/%postname%/'):
+        permalinks(structure)
+        for path in ('/backup.zip', '/old/.env', '/a/b/c/d'):
+            trace(path, '/404', expected=404, missed=True)
+        # On a network the main site's own rules start with /blog.
+        trace(('/blog' if os.getenv('MULTISITE') == '1' else '') + '/author/nobody/', '/404', expected=404)
+        trace('/wp-json/private-example', '/wp-json/{route}', expected=404, missed=True)
+    permalinks('')
     trace('/xmlrpc.php', '/xmlrpc.php', '<methodCall/>')
     trace('/wp-admin/admin-ajax.php', '/wp-admin/admin-ajax.php', expected=400, required=['wordpress.ajax'])
     trace('/wp-admin/admin-ajax.php?action=private-example', '/wp-admin/admin-ajax.php', expected=400)

@@ -4,15 +4,15 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "deda90d6a00624f74bca4cd8bf844b7a",
+    "content-hash": "419116735ad1d4460d95392a3f730a8b",
     "packages": [
         {
             "name": "cloudproud/ember.php",
-            "version": "v0.9.0",
+            "version": "dev-feat/client-fingerprint",
             "source": {
                 "type": "git",
                 "url": "https://github.com/cloudproud/ember.php.git",
-                "reference": "2754ba3951e6b6788e7593950823bd4ec07ef548"
+                "reference": "1b58c02601749d61f5e5584f610743810fbbd112"
             },
             "require": {
                 "php": ">=7.4"
@@ -44,7 +44,7 @@
                 "proprietary"
             ],
             "description": "Ember PHP SDK: captures requests and exports spans standalone or through the Ember host agent",
-            "time": "2026-12-24T21:39:43+00:00"
+            "time": "2026-12-27T13:45:06+00:00"
         },
         {
             "name": "paragonie/constant_time_encoding",
@@ -281,9 +281,18 @@
         }
     ],
     "packages-dev": [],
-    "aliases": [],
+    "aliases": [
+        {
+            "package": "cloudproud/ember.php",
+            "version": "dev-feat/client-fingerprint",
+            "alias": "0.10.0",
+            "alias_normalized": "0.10.0.0"
+        }
+    ],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "cloudproud/ember.php": 20
+    },
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {

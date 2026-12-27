@@ -70,6 +70,10 @@ displayed command again after you change them. A worker you set up yourself for 
 arguments. The host agent, `ember.so` and an existing client ignore them: set the rules there. Invalid settings stop
 delivery, not the site: Site Health names them for WP-Cron, and an external job reports the `reason` `redaction`.
 
+**When you update from a version before 0.8.0**, pages that do not exist appear under their path instead of `/404` or
+`/index.php`. What the older version queued is still delivered. A worker you set up yourself for `EMBER_PHP_QUEUE` needs
+SDK 0.10.0 first: an older one drops the new requests.
+
 ### External scheduler
 
 Choose **External scheduler** under **Settings → Ember** when visits are infrequent, loopbacks are blocked
@@ -100,7 +104,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.9.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.10.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -109,7 +113,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.9.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.10.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
@@ -128,7 +132,8 @@ before activation. A server-installed client or extension may capture bodies ind
 The HTTP operation and its SERVER span share one route template, such as `/post/{slug}`,
 `/wp-json/wp/v2/posts/{id}`, `/wp-admin/admin-ajax.php:heartbeat` or `/checkout`. REST templates come from the
 registered route and AJAX and admin-post actions are named only when a handler ran. Unknown REST endpoints share
-`/wp-json/{route}`. A 404 that matched no rewrite rule or REST route is reported as unmatched. An `ember.so`
+`/wp-json/{route}`. A 404 that matched no rewrite rule or REST route, or only a rule that takes any path, as those of
+pages do, is reported as unmatched and goes by the path the client asked for: a scan shows as the paths it tries. An `ember.so`
 without `ember_set_route` keeps naming the PHP entry script. The plugin emits at most 512 spans including the root,
 the last 64 reserved for others than database spans. Child spans cover plugin loading after Ember starts, initialization, main query, template
 handling, REST callbacks, admin, AJAX and each scheduled hook. `wp-cron.php` is an HTTP request. A
@@ -136,6 +141,11 @@ handling, REST callbacks, admin, AJAX and each scheduled hook. `wp-cron.php` is 
 with long numbers and hashes in it replaced, never by arguments. Other WP-CLI commands are not recorded.
 Outgoing WordPress HTTP API timing is optional; the plugin records the method, scheme, host and port, not
 paths, queries or payloads.
+Each request also says what the client's software shows of itself, so Ember finds a scanner that changes its address: its
+user agent and the order of its header names, which Apache's PHP module and PHP-FPM behind Apache or nginx tell. A plugin
+can add a pair with `ember_set_fingerprint('app.version', '1.2')`. If a proxy in front of the site passes the JA4 digest of the client's TLS
+handshake, set `ember.ja4_header` to its header and `ember.trusted_proxies` to its network in `php.ini`. To send none of it, put
+`fingerprint, header.user-agent` in [`EMBER_REDACT`](#redact-values). An event also holds how long the request took.
 User association is off by default. When enabled it sets `wp:user:<numeric ID>` as principal without replacing
 the operator's actor strategy. User IDs are shared across blogs in a multisite network.
 
