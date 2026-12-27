@@ -17,6 +17,8 @@ from google.protobuf.empty_pb2 import Empty
 from google.protobuf.unknown_fields import UnknownFieldSet
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
+from conformance.operations import check_event
+
 run = Path(os.environ['RUN_DIR'])
 url = os.environ['URL']
 mode = sys.argv[1]
@@ -45,6 +47,18 @@ def fields(data):
     for field in UnknownFieldSet(Empty.FromString(data)):
         result[field.field_number].append(field.data)
     return result
+
+
+def protojson(event):
+    encodings = ['ENCODING_UNSPECIFIED', 'ENCODING_PAIRS', 'ENCODING_JSON', 'ENCODING_FORM', 'ENCODING_MULTIPART']
+    text = lambda message, number: message.get(number, [b''])[0].decode(errors='replace')
+    pairs = lambda messages: [{'key': text(p, 1), 'value': text(p, 2)} for p in map(fields, messages)]
+    parts = [{'name': text(p, 1), 'sourceWide': p.get(2) == [1], 'encoding': encodings[p.get(3, [0])[0]],
+              'pairs': pairs(p.get(4, [])), 'origin': 'ORIGIN_SERVICE' if p.get(8) == [1] else 'ORIGIN_CLIENT'}
+             for p in map(fields, event.get(9, []))]
+    return {'id': text(event, 1), 'source': text(event, 6), 'operationText': text(event, 7), 'operation': pairs(event.get(19, [])),
+            'unmatched': event.get(8) == [1], 'parts': parts, 'traceId': text(event, 3), 'spanId': text(event, 4),
+            'request': text(event, 12)}
 
 
 def request(path, data=None, expected=200):
@@ -96,6 +110,9 @@ def trace(path, route=None, data=None, expected=200, required=(), missed=False):
     events, spans, signals = collect()
     assert len(events) == 1 and [s[1][0] for s in signals].count(1) == 1, path
     event = events[0]
+    if os.getenv('SENSOR') != 'extension':
+        broken = check_event(protojson(event))
+        assert not broken, (path, 'breaks the operation standard', broken)
     key = event[12][0]
     assert all(s[2] == [key] for s in signals), path
     assert any(s[1] == [3] and s[3][0] > 0 and s[4] == [b'db:3306'] for s in signals), 'missing DB binding'
