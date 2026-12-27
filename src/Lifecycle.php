@@ -89,8 +89,10 @@ final class Lifecycle
         $trace->filter('pre_handle_404', static fn() => $trace->end('query'), PHP_INT_MIN);
         $trace->on('wp', static function (\WP $wp) use ($trace): void {
             $query = $GLOBALS['wp_the_query'];
-            // A missing post matched a rewrite rule. This error means that no rule did.
-            $missed = $query->is_404 && ($wp->query_vars['error'] ?? '') === '404';
+            // A missing post can match a rule of its own kind. With this error no rule matched, and a rule that takes any
+            // path, as those of pages and top-level posts do, says as little.
+            $missed = $query->is_404
+                && (($wp->query_vars['error'] ?? '') === '404' || self::takesAny((string) $wp->matched_rule));
             $trace->route(match (true) {
                 $query->is_404 => '/404',
                 $query->is_robots => '/robots.txt',
@@ -106,6 +108,12 @@ final class Lifecycle
             }, $missed);
         }, 1, 1);
         $trace->on('template_redirect', static fn() => $trace->begin('template', 'wordpress.template'), PHP_INT_MIN);
+    }
+
+    private static function takesAny(string $rule): bool
+    {
+        $root = $GLOBALS['wp_rewrite']->root;
+        return $rule !== '' && (preg_match("#^$rule#", "$root-") === 1 || preg_match("#^$rule#", "$root-/-") === 1);
     }
 
     /** Core exposes the route it matched only when permission is granted. Match again to name refused requests too. */
