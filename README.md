@@ -104,7 +104,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.10.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.11.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -113,7 +113,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.10.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.11.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
@@ -160,8 +160,11 @@ source would need its own accepted sensor mapping, shared vectors and detection 
 The plugin misses early bootstrap, full-page cache hits that skip plugins, and PHP scripts outside WordPress.
 It can signal the existing stock mysqli connection when the address is known, not custom drop-ins or later
 reconnects. Database spans carry the verb, outcome, server address and database name of statements through
-`wpdb`, never SQL. WordPress reports no duration for them. Actual SQL coverage
-requires a server-side database sensor. Use the PHP extension for runtime activity including file writes and
+`wpdb`. For statements up to 8 KiB, look for `db.query.template` in an investigation. It keeps identifiers
+but replaces literals with `?`. Set `span.db.query.template` in your redaction rules to hide names too.
+Successful reads and writes on the site's connection include the number of rows returned or affected, not
+their contents. WordPress reports no duration. For the statements themselves, use a server-side database
+sensor. Use the PHP extension for runtime activity including file writes and
 commands. No `SAVEQUERIES`, global hook interception or SQL logging.
 
 ## Build and test

@@ -326,10 +326,16 @@ if mode == 'active':
     database = {'db.system.name': 'mariadb', 'server.address': 'db', 'server.port': 3306, 'db.namespace': 'wordpress'}
     queries = [(attributes(s), s.status.code) for s in spans if s.name == 'wordpress.db']
     assert all(s.kind == 3 and s.end_time_unix_nano == s.start_time_unix_nano for s in spans if s.name == 'wordpress.db')
-    assert queries.count((database | {'db.operation.name': 'SELECT'}, 0)) >= 40, queries
-    assert (database | {'db.operation.name': 'INSERT'}, 2) in queries, queries
+    connection_ids = {a['db.connection.id'] for a, _ in queries if 'db.connection.id' in a}
+    assert len(connection_ids) == 1 and int(next(iter(connection_ids))) > 0
+    database['db.connection.id'] = connection_ids.pop()
+    select = database | {'db.operation.name': 'SELECT'}
+    assert queries.count((select | {'db.query.template': 'SELECT ?', 'db.response.returned_rows': 1}, 0)) >= 40, queries
+    assert (select | {'db.query.template': 'SELECT ? AS label WHERE ? = ?', 'db.response.returned_rows': 0}, 0) in queries, queries
+    assert any(a.get('db.operation.name') == 'DELETE' and a.get('db.response.affected_rows') == 0 for a, _ in queries)
+    assert (database | {'db.operation.name': 'INSERT', 'db.query.template': 'INSERT INTO missing(name) VALUES(?)'}, 2) in queries, queries
     # Another wpdb can serve another host: no address, and its failure is not visible.
-    assert ({'db.system.name': 'mariadb', 'db.operation.name': 'DELETE'}, 0) in queries, queries
+    assert ({'db.system.name': 'mariadb', 'db.operation.name': 'DELETE', 'db.query.template': 'DELETE FROM missing_elsewhere'}, 0) in queries, queries
     hooks = ['wordpress.cron.fixture_sync', 'wordpress.cron.fixture_export_{id}']
     trace('/?fixture=schedule')
     trace('/wp-cron.php', '/wp-cron.php', required=['wordpress.cron', *hooks])

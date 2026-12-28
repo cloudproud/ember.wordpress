@@ -79,10 +79,15 @@ final class Trace
         }
     }
 
+    public function acceptsStatement(): bool
+    {
+        return !$this->closed && $this->count < self::LIMIT - self::RESERVED;
+    }
+
     /** A finished statement. WordPress does not report its duration. */
     public function statement(array $attributes, int $time, bool $error): void
     {
-        if (!$this->closed && $this->count < self::LIMIT - self::RESERVED) {
+        if ($this->acceptsStatement()) {
             ++$this->count;
             $span = $this->tracer->startSpan('wordpress.db', Span::KIND_CLIENT, $attributes, $this->root, $time);
             if ($error) {

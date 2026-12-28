@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Cloudproud\EmberWordPress;
 
-/** Statement verbs of the site's wpdb, from its `query` filter. Never retains SQL. */
+use Ember\Sql;
+
+/** Keep only the template while waiting for the outcome of a wpdb query. */
 final class Database
 {
     public static function register(Trace $trace): void
@@ -16,7 +18,7 @@ final class Database
         $system = ['db.system.name' => stripos($db->dbh->server_info, 'mariadb') !== false ? 'mariadb' : 'mysql'];
         $server = [];
         if ($address = Context::server()) {
-            $server = array_filter(['server.address' => $address[0], 'server.port' => $address[1], 'db.namespace' => DB_NAME]);
+            $server = array_filter(['server.address' => $address[0], 'server.port' => $address[1]]);
         }
 
         // The filter runs before the statement and nothing runs after it: its outcome shows at the next one.
@@ -25,21 +27,30 @@ final class Database
             if ($pending === null) {
                 return;
             }
-            [$verb, $time, $queries] = $pending;
+            [$attributes, $time, $queries] = $pending;
             $pending = null;
-            // Plugins can open their own wpdb for another server. This counter only moves for the site's.
-            $own = $db->num_queries !== $queries;
-            $trace->statement($system + ($own ? $server : []) + ($verb !== '' ? ['db.operation.name' => $verb] : []),
-                $time, $own && $db->last_error !== '');
+            // Plugins can open their own wpdb for another server. Only the site's updates these counters.
+            $own = $db->num_queries === $queries + 1;
+            if ($own) {
+                $attributes += $server + ['db.namespace' => DB_NAME];
+                if ($db->dbh instanceof \mysqli && $db->dbh->thread_id > 0) {
+                    $attributes['db.connection.id'] = (string) $db->dbh->thread_id;
+                }
+                $verb = $attributes['db.operation.name'] ?? '';
+                if ($db->last_error === '' && $verb === 'SELECT') {
+                    $attributes['db.response.returned_rows'] = $db->num_rows;
+                } elseif ($db->last_error === '' && in_array($verb, ['INSERT', 'UPDATE', 'DELETE', 'REPLACE'], true)) {
+                    $attributes['db.response.affected_rows'] = $db->rows_affected;
+                }
+            }
+            $trace->statement($system + $attributes, $time, $own && $db->last_error !== '');
         };
-        $trace->filter('query', static function ($sql) use ($db, $settle, &$pending): void {
+        $trace->filter('query', static function ($sql) use ($trace, $db, $settle, &$pending): void {
             $settle();
-            if (!is_string($sql) || $sql === '') {
+            if (!$trace->acceptsStatement() || !is_string($sql) || $sql === '') {
                 return;
             }
-            $verb = preg_match('/^[\s(]*(SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE)\b/i', $sql, $m)
-                ? strtoupper($m[1]) : '';
-            $pending = [$verb, \Ember\Tracer::now(), $db->num_queries];
+            $pending = [Sql::attributes($sql, 'mysql'), \Ember\Tracer::now(), $db->num_queries];
         }, PHP_INT_MAX);
         $trace->on('shutdown', $settle, PHP_INT_MAX - 1);
     }

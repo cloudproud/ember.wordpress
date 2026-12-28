@@ -61,6 +61,8 @@ add_action('wp_loaded', static function (): void {
         for ($i = 0; $i < 40; ++$i) {
             $wpdb->query('SELECT 1');
         }
+        $wpdb->query("SELECT 'private-example' AS label /* private-example */ WHERE 1 = 0");
+        $wpdb->query("DELETE FROM {$wpdb->options} WHERE 1 = 0");
         $wpdb->query("INSERT INTO missing (name) VALUES ('private-example')");
         $other = new wpdb(DB_USER, DB_PASSWORD, DB_NAME, DB_HOST);
         $other->query('DELETE FROM missing_elsewhere');
