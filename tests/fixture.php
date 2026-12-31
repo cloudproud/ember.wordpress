@@ -93,6 +93,8 @@ add_action('wp_loaded', static function (): void {
         get_transient('fixture_missing');
         $wpdb->get_results("SELECT * FROM `{$wpdb->terms}` t JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = t.term_id");
         $wpdb->get_var("SELECT ID FROM {$wpdb->posts} WHERE ID = 0");
+        $wpdb->get_var("SELECT ID FROM {$wpdb->posts} WHERE ID = 0 AND menu_order = 21");
+        $wpdb->get_results($wpdb->prepare("SELECT comment_ID AS none FROM {$wpdb->comments} WHERE user_id = %s", 2));
         $wpdb->get_var("SELECT session_value FROM {$wpdb->prefix}woocommerce_sessions");
         $wpdb->get_var('SELECT FOUND_ROWS()');
         update_option('fixture_seen', (string) hrtime(true));

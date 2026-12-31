@@ -134,8 +134,10 @@ final class Access
                 return;
             }
             $count = (int) $db->num_rows;
-            if ($count === 0) {
-                return; // Nobody saw anything. WordPress asks for so much that is not there that these would fill all 64 places.
+            // Nobody saw anything. WordPress asks for so much that is not there that these would fill all 64 places: only one that looks
+            // for something by the user's ID says something, that they have none.
+            if ($count === 0 && ($this->user === 0 || !preg_match("~(?:=|\\bin\\s*\\()\\s*'?$this->user'?(?![\\w.'])~i", $sql))) {
+                return;
             }
             if ($m[1] === $db->usermeta && $this->user > 0 && preg_match(self::PREFERENCES, $sql, $m) && (int) $m[1] === $this->user) {
                 return;
