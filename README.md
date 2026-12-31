@@ -62,7 +62,7 @@ define('EMBER_IDENTITY_KEY_FILE', '/home/shop/ember-identity.key');
 
 `!` keeps what a rule matches and the last matching rule wins. Values under secret names such as `password`, `token` or
 `api_key` are left out of the sealed evidence without any rule. With an identity key, user IDs and client addresses
-leave as keyed hashes that only you can recompute; keep the file outside the web root and readable by PHP. The
+leave as keyed hashes that only you can recompute, and so do the hashes of [who may do what](#who-may-do-what); keep the file outside the web root and readable by PHP. The
 [PHP SDK](https://github.com/cloudproud/ember.php#redact-values) describes the rules and the hashes in full.
 
 The constants apply to WP-Cron, the external scheduler command and a standalone sender from `php.ini`. Copy the
@@ -200,12 +200,12 @@ PHP process, and of the rows neither do shorter texts, amounts, times and values
 values in the text of a statement do go to the agent on this host, also a short secret.
 
 **What leaves the host**: names of tables, columns and capabilities, how many records, the form of a value (such as a number, a
-word or a UUID), which columns match which columns of the user, and keyed hashes of record IDs, of short words such as `draft`
-and of the user's own columns, such as the ID, the login name and the role.
+word or a UUID), which columns match which columns of the user, and keyed hashes of record IDs, of single words such as `draft`,
+of the numbers -9 to 9 and of the user's own words, numbers and keys, such as the ID, the login name and the role.
 
 - **Leave out a column**: `define('EMBER_REDACT', 'access.wp_posts.post_status');`, or `access.who.user_login` for a column of the
-  user. Use the table's full name, with its prefix. Ember then only sees whether there is a value. With the host agent, set the
-  rule there.
+  user. Use the table's full name, with its prefix. Of a record Ember then only sees whether there is a value, of the user
+  nothing. With the host agent, set the rule there.
 - **Switch it off**: `define('EMBER_ACCESS', false);` in `wp-config.php`. Requests still name the user. The setting for the
   signed-in user in **Settings → Ember** turns off both, and `ember.access=0` in `php.ini` does it for every site of the server.
   Site Health shows whether it is on.
