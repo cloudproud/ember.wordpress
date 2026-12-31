@@ -104,7 +104,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.13.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.14.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -113,7 +113,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.13.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.14.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
@@ -191,21 +191,31 @@ which is on.
 
 What WordPress reads for itself is skipped: options and transients, terms, the sites of a network, scheduled actions, WooCommerce
 sessions and all of the signed-in user's own `usermeta`. Changes to them do count, because a visitor who changes a setting, or their own role in
-`usermeta`, is what this is for. Reads that gave nothing and changes
-that changed nothing are left out. Requests of visitors who are not signed in, WP-Cron and WP-CLI send none of this.
+`usermeta`, is what this is for. Changes that changed nothing are left out, and so are reads that gave nothing, unless they look for
+something by the user's ID: that tells Ember that this user has none. Requests of visitors who are not signed in, WP-Cron and WP-CLI
+send none of this.
+
+A plugin that keeps a role, a membership or a company in tables of its own needs no setup. What your site looks up there by the user's
+ID, Ember learns as something of that user.
 
 **What stays on the host**: every value. The plugin passes them to the local agent, native library or, encrypted, the PHP queue,
 where they are read and thrown away. The sealed event does not have them either. Texts of more than 64 characters never leave your
 PHP process, and of the rows neither do shorter texts, amounts, times and values of columns with a [secret name](#redact-values). Other
 values in the text of a statement do go to the agent on this host, also a short secret.
 
-**What leaves the host**: names of tables, columns and capabilities, how many records, the form of a value (such as a number, a
-word or a UUID), which columns match which columns of the user, and keyed hashes of record IDs, of single words such as `draft`,
-of the numbers -9 to 9 and of the user's own words, numbers and keys, such as the ID, the login name and the role.
+**What leaves the host**: names of tables, columns and capabilities, how many records, what a lookup by the user's ID asked for that
+found nothing, the form of a value (such as a number, a word or a UUID), which columns match which columns of the user, and keyed hashes:
+
+- the same for everybody: of record IDs, of single words such as `draft`, of the numbers -9 to 9 and of the user's own words, numbers
+  and keys, such as the ID, the login name and the role;
+- of every number above 0 and every key together with the user's ID. By it Ember sees that this user meets the same thing again, such as
+  the company they belong to. For another user that thing has another hash.
+
+You decide what is left out:
 
 - **Leave out a column**: `define('EMBER_REDACT', 'access.wp_posts.post_status');`, or `access.who.user_login` for a column of the
   user. Use the table's full name, with its prefix. Of a record Ember then only sees whether there is a value, of the user
-  nothing. With the host agent, set the rule there.
+  nothing, and of a lookup only that it asked for one. With the host agent, set the rule there.
 - **Switch it off**: `define('EMBER_ACCESS', false);` in `wp-config.php`. Requests still name the user. The setting for the
   signed-in user in **Settings → Ember** turns off both, and `ember.access=0` in `php.ini` does it for every site of the server.
   Site Health shows whether it is on.
@@ -216,7 +226,8 @@ of the numbers -9 to 9 and of the user's own words, numbers and keys, such as th
   A row counts as it was when the next statement ran, with what a plugin changed in it by then.
 
 Database drop-ins that extend `wpdb` and use mysqli work too, such as HyperDB and LudicrousDB. This needs an Ember runtime with
-access support in the host agent, native library or worker; an older one ignores it.
+access support in the host agent, native library or worker; an older one ignores it. Roles and companies in tables of their own need v0.11.0.
+With the PHP queue, update the plugin after the platform: one with a runtime before v0.11.0 refuses what this version sends.
 
 ## Build and test
 
