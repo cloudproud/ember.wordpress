@@ -4,23 +4,25 @@ namespace Cloudproud\EmberWordPress;
 
 final class Context
 {
-    public static function principal(): void
+    public static function principal(?Access $access): void
     {
         if (!function_exists('ember_set_principal')) {
             return;
         }
 
         // Multisite shares user IDs across blogs. Switching blogs changes roles, not identity.
-        $record = static function ($user = null): void {
+        $record = static function ($user = null) use ($access): void {
             static $assigned = false;
             try {
                 $id = $user instanceof \WP_User ? $user->ID : null;
                 if (is_int($id) && $id > 0) {
                     \ember_set_principal('wp:user:' . $id);
                     $assigned = true;
+                    $access?->person($user);
                 } elseif ($assigned) {
                     \ember_set_principal('');
                     $assigned = false;
+                    $access?->person(null);
                 }
             } catch (\Throwable) {
                 // Telemetry must not interfere with authentication.

@@ -152,6 +152,109 @@ def attributes(span):
     return {a.key: a.value.string_value or a.value.int_value for a in span.attributes}
 
 
+def access(event):
+    """Event.access as the SDK sent it: the person, (text, count, rows) per statement, claims, whether something was left out."""
+    if not event[23]:
+        return None
+    # Of a Cell only the field of its value is there: a boolean or a text, and none is NULL.
+    cell = lambda data: next((bool(v[0]) if n == 1 else v[0].decode() for n, v in fields(data).items()), None)
+    def rows(message):
+        table = fields(message)
+        columns, cells = [c.decode() for c in table[1]], [cell(c) for c in table[2]]
+        return [dict(zip(columns, cells[i:i + len(columns)])) for i in range(0, len(cells), len(columns))]
+    message = fields(event[23][0])
+    person, = rows(message[1][0])
+    statements = []
+    for statement in map(fields, message[2]):
+        assert statement[2] == [1] and not statement[3], 'MySQL, without bindings'
+        statements.append((statement[1][0].decode(), statement.get(5, [0])[0], rows(statement[6][0]) if statement[6] else []))
+    claims = [(c[1][0].decode(), c[2] == [1], c[3][0].decode() if c[3] else '') for c in map(fields, message[3])]
+    return person, statements, claims, message[4] == [1]
+
+
+def rest_nonce():
+    return trace('/?fixture=nonce&action=wp_rest')[0].text
+
+
+def who_may_do_what():
+    """A subscriber's requests, below WordPress's own checks."""
+    multisite = os.getenv('MULTISITE') == '1'
+    session.cookies.clear()
+    _, event, _ = trace('/')
+    assert not event[11] and access(event) is None, 'a visitor'
+    _, event, _ = login('reader')
+    assert access(event)[0]['role'] == 'subscriber', 'a login names the person'
+    _, event, _ = trace('/?fixture=access')
+    assert event[11] == [b'wp:user:2'] and b'private-example' not in event[23][0]
+    person, statements, claims, partial = access(event)
+    expected = {'ID': '2', 'user_login': 'reader', 'role': 'subscriber', 'user_nicename': 'reader', 'user_status': '0', 'display_name': 'reader'}
+    if multisite:
+        expected |= {'spam': '0', 'deleted': '0', 'super_admin': False}
+    assert person == expected and not partial, (person, partial)
+    texts = [text for text, _, _ in statements]
+    first = {'ID': '1', 'post_author': '1', 'post_title': '\u2026'}
+    wanted = [
+        *((f'/* {form} */', 1, [first]) for form in ('OBJECT', 'OBJECT_K', 'ARRAY_A', 'ARRAY_N')),
+        ('/* row */', 1, [first | {'post_title': 'changed'}]),  # the code's own change to the row object
+        ('COUNT(*)', 1, None),
+        ('LIMIT 20', 20, None),
+        ('SELECT * FROM wp_posts WHERE ID = 1', 1, None),
+        ('wp_posts p JOIN wp_users', 1, []),  # two columns named ID
+        ("wp_options", 1, None),
+        ("INSERT INTO `wp_postmeta`", 1, None),
+        ("UPDATE `wp_postmeta` SET `meta_value` = 'draft'", 1, []),
+        ('REPLACE INTO `wp_postmeta`', 2, None),
+        ('/* fixture */ UPDATE', 1, []),
+        ('DELETE FROM `wp_postmeta`', 1, []),
+        ("<> 'caf\u00e9'", 1, [{'comment_ID': '1'}]),
+        ('LIMIT 2', 2, None),
+    ]
+    start = next(i for i, text in enumerate(texts) if '/* OBJECT */' in text)
+    found = statements[start:start + len(wanted)]
+    for left_out in ('elsewhere', 'flushed', 'missing', 'FOUND_ROWS', 'wp_terms', 'sessions', 'blogname', 'ID = 0'):
+        assert not any(left_out in text for text in texts), left_out
+    for (part, count, rows), (text, given, got) in zip(wanted, found):
+        assert part in text and given == count and (rows is None or got == rows), (part, count, rows, text, given, got)
+    results = dict(zip((part for part, _, _ in wanted), (rows for _, _, rows in found)))
+    assert len(results['LIMIT 20']) == 12 and len(results['LIMIT 2']) == 2
+    assert list(results['COUNT(*)'][0]) == ['posts']
+    post, = results['SELECT * FROM wp_posts WHERE ID = 1']
+    assert len(post) == 23 and 'filter' not in post and post['post_status'] == 'publish'
+    meta, = results['INSERT INTO `wp_postmeta`']
+    assert int(meta['id']) > 0 and results['REPLACE INTO `wp_postmeta`'] == [meta]
+    assert "VALUES (1, 'fixture', '\u2026')" in next(t for t in texts if t.startswith('INSERT INTO `wp_postmeta`'))
+    assert next(t for t in texts if 'wp_options' in t).startswith(('UPDATE', 'INSERT'))
+    assert not any('user_pass' in t for t in texts[start:])
+    for claim in (('edit_posts', False, ''), ('edit_post', False, 'wp_posts'), ('read_post', True, 'wp_posts'),
+                  ('edit_user', True, 'wp_users'), ('edit_comment', False, 'wp_comments')):
+        assert claims.count(claim) == 1, (claim, claims)
+    assert not any(name == 'activate_plugins' for name, _, _ in claims), 'a question about somebody else'
+
+    # A post of somebody else through the REST API, then their own role through a form without a check.
+    session.headers['X-WP-Nonce'] = rest_nonce()
+    _, event, _ = trace('/?rest_route=/wp/v2/posts/1', '/wp-json/wp/v2/posts/{id}')
+    person, statements, claims, _ = access(event)
+    assert person['ID'] == '2' and any(rows and rows[0].get('ID') == '1' and rows[0]['post_author'] == '1' for _, _, rows in statements)
+    del session.headers['X-WP-Nonce']
+    _, event, _ = trace('/?fixture=promote', data={'role': 'contributor'})
+    person, statements, _, _ = access(event)
+    assert person['role'] == 'subscriber', 'who they were when they came in'
+    assert any(text.startswith('UPDATE `wp_usermeta`') and count == 1 for text, count, _ in statements)
+    _, event, _ = trace('/?fixture=promote', data={'role': 'subscriber'})
+    assert access(event)[0]['role'] == 'contributor'
+
+    _, event, _ = trace('/wp-cron.php', '/wp-cron.php')
+    assert access(event) is None, 'a cron run is nobody\'s request'
+    off = run / 'access'
+    off.touch()
+    _, event, _ = trace('/?fixture=access')
+    assert event[11] == [b'wp:user:2'] and access(event) is None, 'EMBER_ACCESS leaves the user'
+    off.unlink()
+    assert access(trace('/')[1]) is not None
+    trace('/wp-login.php?action=logout', '/wp-login.php', expected=403)
+    session.cookies.clear()
+
+
 def bench():
     timings, peaks = [], []
     for _ in range(13):
@@ -162,9 +265,9 @@ def bench():
         statistics.median(timings[3:]), statistics.median(peaks[3:])), flush=True)
 
 
-def login():
+def login(user='operator'):
     trace('/wp-login.php', '/wp-login.php')
-    return trace('/wp-login.php', '/wp-login.php', {'log': 'operator', 'pwd': os.environ['WP_PASSWORD'],
+    return trace('/wp-login.php', '/wp-login.php', {'log': user, 'pwd': os.environ['WP_PASSWORD'],
                  'wp-submit': 'Log In', 'testcookie': '1'}, 302, ['wordpress.login.success'])
 
 
@@ -359,20 +462,34 @@ if mode == 'active':
                             required=['wordpress.login.failed'])
     assert not event[11] and not any(fields(part)[5] for part in event[9] if fields(part)[1] == [b'body'])
     assert any(s.name == 'wordpress.login.failed' and s.status.code == 2 for s in spans)
-    _, event, _ = login()
-    assert not event[11]
-    response, _, _ = trace(page, '/wp-admin/options-general.php', required=['wordpress.admin'])
+    if os.getenv('SENSOR') != 'extension':
+        who_may_do_what()
+    login()
+    response, event, _ = trace(page, '/wp-admin/options-general.php', required=['wordpress.admin'])
     probe = form_nonce(response.text, 'ember_probe')
     settings = form_nonce(response.text, 'option_page')
     response, _, _ = trace(page, data={'_wpnonce': probe, 'ember_probe': '1'}, required=['wordpress.connection.test'])
     assert 'accepted a test span locally' in response.text
+    assert ('compares who is signed in' in response.text) == (os.getenv('SENSOR') != 'extension')
+    assert event[11] == [b'wp:user:1'], 'a new install names the user'
+    (run / 'access').touch()
+    response, event, _ = trace(page)
+    (run / 'access').unlink()
+    if os.getenv('SENSOR') != 'extension':
+        assert 'turns it off (EMBER_ACCESS)' in response.text and not event[23]
     trace('/wp-admin/options.php', data={'option_page': 'ember-wordpress', 'action': 'update', '_wpnonce': settings,
           '_wp_http_referer': page, 'ember_wordpress[enabled]': '1', 'ember_wordpress[principal]': '1'}, expected=302)
     _, event, spans = trace('/?fixture=nested')
-    assert event[11] == [b'wp:user:1'] and not any(s.name == 'wordpress.http' for s in spans)
+    assert event[11] == [b'wp:user:1'] and event[23] and not any(s.name == 'wordpress.http' for s in spans)
+    trace('/wp-admin/options.php', data={'option_page': 'ember-wordpress', 'action': 'update', '_wpnonce': settings,
+          '_wp_http_referer': page, 'ember_wordpress[enabled]': '1'}, expected=302)
+    _, event, _ = trace('/?fixture=access')
+    assert not event[11] and not event[23], 'the setting for users turns all of it off'
+    assert 'setting that names the signed-in user is off' in trace(page)[0].text
     if os.getenv('MULTISITE') == '1':
         _, event, _ = trace('/second/', '/')
-        assert not event[11], 'network activation must preserve per-site settings'
+        assert event[11] == [b'wp:user:1'], 'network activation must preserve per-site settings'
+        assert access(event)[0]['super_admin'] is True
     session.cookies.clear()
     bench()
 elif mode == 'commerce':

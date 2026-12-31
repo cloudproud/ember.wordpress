@@ -15,6 +15,9 @@ x-wordpress: &wordpress
     if (is_file('/run/ember/redact')) {
         define('EMBER_REDACT', file_get_contents('/run/ember/redact'));
     }
+    if (is_file('/run/ember/access')) {
+        define('EMBER_ACCESS', false);
+    }
 services:
   db:
     image: mariadb:11.4

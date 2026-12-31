@@ -9,7 +9,7 @@ use Throwable;
 final class Plugin
 {
     public const OPTION = 'ember_wordpress';
-    public const DEFAULTS = ['enabled' => true, 'outbound' => true, 'principal' => false];
+    public const DEFAULTS = ['enabled' => true, 'outbound' => true, 'principal' => true];
 
     public static function boot(string $file): void
     {
@@ -65,6 +65,8 @@ final class Plugin
                 // A prepended client or extension owns its own capture policy.
                 $config->captureLimit = 0;
                 $config->service = 'wordpress';
+                // A cron run is nobody's request.
+                $config->access = Access::off($settings, $config, null) === '' && !$cli && $cron === null;
                 if (!$delivery->configure($config)) {
                     return;
                 }
@@ -75,13 +77,16 @@ final class Plugin
                 return;
             }
             $trace = new Trace($client, $cli ? Cron::JOB : null);
-            $delivery->attach($client, $trace, $preloaded);
+            $off = Access::off($settings, $config, $client);
+            $delivery->attach($client, $trace, $preloaded, $off);
+            $access = $off === '' && !$cli && $cron === null ? new Access($client) : null;
             if (!$cli) {
                 Lifecycle::register($trace);
             }
             Cron::register($trace, array_diff($cron ?? [], [Scheduler::HOOK]));
             Activity::register($trace);
-            Database::register($trace);
+            Database::register($trace, $access);
+            $access?->register($trace);
             $trace->on('plugins_loaded', static function () use ($trace): void {
                 if (defined('WC_VERSION')) {
                     WooCommerce::register($trace);
@@ -91,7 +96,7 @@ final class Plugin
                 Outbound::register($trace);
             }
             if ($settings['principal']) {
-                Context::principal();
+                Context::principal($access);
             }
             if (!$extension) {
                 Context::database($client);
