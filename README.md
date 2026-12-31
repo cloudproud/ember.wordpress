@@ -104,7 +104,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 
 - **Existing PHP queue**: Keep `EMBER_PHP_QUEUE` or `ember.php_queue` and the external worker you already
   configured. The plugin never takes ownership of that queue or key. Follow the
-  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.11.0/README.md#pure-php-delivery)
+  [PHP SDK instructions](https://github.com/cloudproud/ember.php/blob/v0.13.0/README.md#pure-php-delivery)
   for manual preparation and rotation. To switch, drain the old queue, stop its job and remove the host
   setting before connecting in WordPress.
 - **Agent**: Ask the host to expose the service's **own** agent socket at `/run/ember/ember.sock`, or
@@ -113,7 +113,7 @@ transport configured the plugin uses the host agent. Check `ember.enabled` if ca
 - **PHP extension**: configure the host's `ember.so` for socket or standalone delivery. The plugin exports
   spans through it and leaves HTTP events, PHP activity and database signals to the extension.
 - **Existing client**: a prepended [PHP SDK](https://github.com/cloudproud/ember.php) owns request capture,
-  delivery and shutdown. Use SDK 0.11.0. The plugin does not start a second request.
+  delivery and shutdown. Use SDK 0.13.0. The plugin does not start a second request.
 - **Standalone SDK**: only on an isolated, trusted server where the operator already allows PHP FFI. Install
   the matching native library outside the site and set `ember.native_library`, `ember.node` and
   `ember.key_file` in startup `php.ini`. Restart PHP. FFI grants scripts native code execution; do not enable
@@ -146,8 +146,9 @@ user agent and the order of its header names, which Apache's PHP module and PHP-
 can add a pair with `ember_set_fingerprint('app.version', '1.2')`. If a proxy in front of the site passes the JA4 digest of the client's TLS
 handshake, set `ember.ja4_header` to its header and `ember.trusted_proxies` to its network in `php.ini`. To send none of it, put
 `fingerprint, header.user-agent` in [`EMBER_REDACT`](#redact-values). An event also holds how long the request took.
-User association is off by default. When enabled it sets `wp:user:<numeric ID>` as principal without replacing
-the operator's actor strategy. User IDs are shared across blogs in a multisite network.
+Each request names its signed-in user as `wp:user:<numeric ID>`, without replacing the operator's actor strategy. The sender
+hashes it before upload. User IDs are shared across blogs in a multisite network. If you turn this off in **Settings → Ember**,
+Ember cannot tell your users apart and does not compare [who may do what](#who-may-do-what).
 
 Login results, password resets, account and role changes, publishing, plugin and theme changes, updates and
 selected settings changes are fixed trace markers. WooCommerce adds product, cart, checkout and shop routes,
@@ -166,6 +167,55 @@ Successful reads and writes on the site's connection include the number of rows 
 their contents. WordPress reports no duration. For the statements themselves, use a server-side database
 sensor. Use the PHP extension for runtime activity including file writes and
 commands. No `SAVEQUERIES`, global hook interception or SQL logging.
+
+## Who may do what
+
+Ember finds requests in which somebody reads or changes a record that is not theirs to touch, such as another customer's
+order, or gives themselves another role. For that the plugin compares which records the database gave or changed in a request
+with who asked. You do not have to do anything: it is on in a new installation.
+
+**When you update from a version before 0.10.0**, a site keeps the settings it saved, and those leave the signed-in user out
+unless you turned it on. To use this, open **Settings → Ember**, check **Name the signed-in user of each request and learn who
+may do what**, and save. On a network, do this for each site. A site that never had settings of its own follows the new default,
+which is on.
+
+**What the plugin reads** in each HTTP request with a signed-in user:
+
+- the user's row of `wp_users` as it was when they came in, with their role on this site and, on a network, whether they are a
+  super admin. Never the password hash or the key of a password reset;
+- each SQL statement of WordPress and its plugins with the values in it, how many rows it gave or changed, and the first 12
+  rows. Of an insert, the new ID. The plugin runs no query and fetches no row of its own. At most 64 statements and 64 KiB count
+  per request;
+- each question WordPress or a plugin asked about the user's capabilities, such as `edit_post`, with the answer and the table
+  of the post, comment, term or user it was about. At most 32 different ones count.
+
+What WordPress reads for itself is skipped: options and transients, terms, the sites of a network, scheduled actions and WooCommerce
+sessions. Changes to them do count, because a visitor who changes a setting is what this is for. Reads that gave nothing and changes
+that changed nothing are left out. Requests of visitors who are not signed in, WP-Cron and WP-CLI send none of this.
+
+**What stays on the host**: every value. The plugin passes them to the local agent, native library or, encrypted, the PHP queue,
+where they are read and thrown away. The sealed event does not have them either. Texts of more than 64 characters never leave your
+PHP process, and of the rows neither do short texts with spaces and values of columns with a [secret name](#redact-values). Other
+values in the text of a statement do go to the agent on this host, also a short secret.
+
+**What leaves the host**: names of tables, columns and capabilities, how many records, the form of a value (such as a number, a
+word or a UUID), which columns match which columns of the user, and keyed hashes of record IDs, of short words such as `draft`
+and of the user's own columns, such as the ID, the login name and the role.
+
+- **Leave out a column**: `define('EMBER_REDACT', 'access.wp_posts.post_status');`, or `access.who.user_login` for a column of the
+  user. Use the table's full name, with its prefix. Ember then only sees whether there is a value. With the host agent, set the
+  rule there.
+- **Switch it off**: `define('EMBER_ACCESS', false);` in `wp-config.php`. Requests still name the user. The setting for the
+  signed-in user in **Settings → Ember** turns off both, and `ember.access=0` in `php.ini` does it for every site of the server.
+  Site Health shows whether it is on.
+- **Not observed**: what comes from an object cache instead of the database; statements before the plugin loads, through a
+  connection a plugin opened itself or that skip `wpdb`; a statement after which a plugin calls `$wpdb->flush()`; and any service
+  with `ember.so`. Statements that failed do not count. Of a statement that gives two columns the same name, as a join with
+  `select *` does, the rows are left out. WordPress answers for a super admin without asking, so their capabilities do not show.
+  A row counts as it was when the next statement ran, with what a plugin changed in it by then.
+
+Database drop-ins that extend `wpdb` and use mysqli work too, such as HyperDB and LudicrousDB. This needs an Ember runtime with
+access support in the host agent, native library or worker; an older one ignores it.
 
 ## Build and test
 
