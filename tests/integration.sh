@@ -49,6 +49,7 @@ wp core version
 "${compose[@]}" exec -T wp mkdir -p /var/www/html/wp-content/mu-plugins
 "${compose[@]}" cp tests/fixture.php wp:/var/www/html/wp-content/mu-plugins/ember-fixture.php
 if [[ ${MULTISITE:-0} == 1 ]]; then wp site create --slug=second; fi
+wp user create reader reader@example.org --role=subscriber --prompt=user_pass <<< "$WP_PASSWORD" >/dev/null 2>&1 || { echo 'User setup failed'; exit 1; }
 if [[ ${EXTRAS:-0} == 1 ]]; then
     fetch() {
         if [[ ! -f data/$1.zip ]]; then curl -fsSL "https://downloads.wordpress.org/plugin/$2.zip" -o "data/$1.zip"; fi

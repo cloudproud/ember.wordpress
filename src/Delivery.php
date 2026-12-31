@@ -14,6 +14,7 @@ final class Delivery
     private ?Trace $trace = null;
     private bool $preloaded = false;
     private ?string $queue = null;
+    private string $accessOff = '';
 
     public function __construct(public readonly bool $host, public readonly ?array $connection)
     {
@@ -40,11 +41,13 @@ final class Delivery
         return true;
     }
 
-    public function attach(Client $client, Trace $trace, bool $preloaded): void
+    /** @param string $accessOff {@see Access::off()} */
+    public function attach(Client $client, Trace $trace, bool $preloaded, string $accessOff): void
     {
         $this->client = $client;
         $this->trace = $trace;
         $this->preloaded = $preloaded;
+        $this->accessOff = $accessOff;
     }
 
     public function mode(): string
@@ -77,6 +80,14 @@ final class Delivery
                 /* translators: %s: edge API URL from EMBER_API_URL. */
                 ? sprintf(__('Delivery uses the edge API at %s (EMBER_API_URL).', 'ember-wordpress'), $url)
                 : __('Delivery uses the edge API in the connection key.', 'ember-wordpress'));
+        }
+        if ($this->client) {
+            $message .= ' ' . match ($this->accessOff) {
+                '' => __('Ember compares who is signed in with the records a request reads and changes.', 'ember-wordpress'),
+                'users' => __('Ember does not compare who may do what, because the setting that names the signed-in user is off.', 'ember-wordpress'),
+                'constant' => __('Ember does not compare who may do what, because wp-config.php turns it off (EMBER_ACCESS).', 'ember-wordpress'),
+                default => __('Ember does not compare who may do what: the Ember software on this server does not support it or has it off.', 'ember-wordpress'),
+            };
         }
         return [$status, $label, $message];
     }

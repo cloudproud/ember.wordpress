@@ -160,7 +160,7 @@ final class Admin
         $fields = [
             'enabled' => __('Trace WordPress requests and capture HTTP activity', 'ember-wordpress'),
             'outbound' => __('Time outgoing WordPress HTTP requests', 'ember-wordpress'),
-            'principal' => __('Associate authenticated users by numeric ID', 'ember-wordpress'),
+            'principal' => __('Name the signed-in user of each request and learn who may do what', 'ember-wordpress'),
         ];
         ?>
         <div class="wrap">
@@ -201,6 +201,7 @@ final class Admin
                     <?php endforeach; ?>
                 </fieldset>
                 <p class="description"><?php esc_html_e('HTTP activity includes paths, query strings, headers and client addresses. The plugin omits request bodies. The sender hashes user IDs locally.', 'ember-wordpress'); ?></p>
+                <p class="description"><?php esc_html_e('With the signed-in user, Ember finds people who open or change what is not theirs, such as another customer’s order. It compares their user ID and role with the records WordPress reads and changes for them. Values in those records stay on this server. Without this setting, Ember cannot tell users apart and does not find this.', 'ember-wordpress'); ?></p>
                 <p class="description"><?php esc_html_e('A server-installed SDK or PHP extension controls its own capture, including request bodies. Disabling the plugin does not stop those sensors.', 'ember-wordpress'); ?></p>
                 <?php submit_button(); ?>
             </form>
