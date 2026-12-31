@@ -128,6 +128,15 @@ add_action('wp_loaded', static function (): void {
         user_can(1, 'activate_plugins');
         exit(count($wpdb->queries) > 20 ? 'done' : 'failed');
     }
+    if ($scenario === 'with') {
+        global $wpdb;
+        exit((string) count($wpdb->get_results("WITH known AS (SELECT ID, user_pass AS user_nicename FROM {$wpdb->users} WHERE ID = 2) SELECT * FROM known")));
+    }
+    if ($scenario === 'observed') {
+        // What the producer in PHP makes of what was sent: the names of the person's columns.
+        $observe = new Ember\Pure\Access(new Ember\Pure\Hashes(str_repeat('k', 32)), new Ember\Pure\Redaction());
+        exit(bin2hex($observe->observe(24, base64_decode($_POST['access']))));
+    }
     if ($scenario === 'promote') {
         // The hole this is for: a form that takes the role too.
         wp_update_user(['ID' => get_current_user_id(), 'role' => sanitize_key($_POST['role'])]);

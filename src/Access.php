@@ -13,7 +13,7 @@ use Ember\Config;
  */
 final class Access
 {
-    private const DEED = '~^((?:[\s(]++|/\*.*?\*/|(?:--|\#)[^\n]*+\n)*+)(select|insert|update|delete|replace)\b~is';
+    private const DEED = '~^((?:[\s(]++|/\*.*?\*/|(?:--|\#)[^\n]*+\n)*+)(select|with|insert|update|delete|replace)\b~is';
     private const FROM = '~\bfrom[\s(]+(?:`?[^\s`.,;()]++`?\s*\.\s*)?`?([^\s`.,;()]++)~i';
     /** All of the condition on the person's own preferences, which WordPress reads in each request; group 1 is the user. */
     private const PREFERENCES = '~\bwhere\s+`?user_id`?\s*(?:=|in\s*\()\s*\'?([0-9]++)\'?\s*\)?\s*(?:order\s+by\s+[\w`]+(?:\s+asc|\s+desc)?\s*)?;?\s*$~iD';
@@ -128,7 +128,8 @@ final class Access
         }
         [$start, $before, $deed] = $m;
         $deed = strtolower($deed);
-        if ($deed === 'select') {
+        // Of one that begins with WITH the producer reads no records, but which names it can have given to something secret.
+        if ($deed === 'select' || $deed === 'with') {
             if (!preg_match(self::FROM, $sql, $m, 0, strlen($start)) || isset($this->own[$m[1]])) {
                 return;
             }
@@ -162,9 +163,6 @@ final class Access
         }
         $result = $db->result;
         if ($result instanceof \mysqli_result) {
-            if (count((array) $rows[0]) === $result->field_count && !isset($rows[0]->filter)) {
-                return [$rows, $result->field_count];
-            }
             $names = array_column($result->fetch_fields(), 'name');
         } else {
             try {
@@ -173,7 +171,7 @@ final class Access
                 return [[], 0];
             }
         }
-        // WordPress adds `filter` to a post, and plugins can add more.
+        // WordPress adds `filter` to a post, and plugins can add more, which must not hide that two columns have one name.
         $columns = array_flip($names);
         return [array_map(static fn($row): array => array_intersect_key((array) $row, $columns), $rows), count($names)];
     }

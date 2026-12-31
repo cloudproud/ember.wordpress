@@ -1,4 +1,5 @@
 """Exercise the installed ZIP and decode actual SDK submissions, using only synthetic site data."""
+import base64
 import json
 import os
 import re
@@ -232,6 +233,14 @@ def who_may_do_what():
                   ('edit_user', True, 'wp_users'), ('edit_comment', False, 'wp_comments')):
         assert claims.count(claim) == 1, (claim, claims)
     assert not any(name == 'activate_plugins' for name, _, _ in claims), 'a question about somebody else'
+
+    # Their password under the name of another column of theirs, by a statement of which nothing else is read.
+    response, event, _ = trace('/?fixture=with')
+    assert response.text == '1' and b'user_nicename' in event[23][0]
+    assert any(text.startswith('WITH known') and count == 1 and rows for text, count, rows in access(event)[1]), access(event)[1]
+    response, _, _ = trace('/?fixture=observed', data={'access': base64.b64encode(event[23][0]).decode()})
+    traits = [fields(trait)[1][0] for trait in fields(fields(bytes.fromhex(response.text))[24][0])[1]]
+    assert b'user_login' in traits and b'user_nicename' not in traits, traits
 
     # A post of somebody else through the REST API, then their own role through a form without a check.
     session.headers['X-WP-Nonce'] = rest_nonce()
