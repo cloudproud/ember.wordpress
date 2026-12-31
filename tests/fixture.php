@@ -83,6 +83,11 @@ add_action('wp_loaded', static function (): void {
         sanitize_post($wpdb->get_row("SELECT * FROM {$wpdb->posts} WHERE ID = 1"), 'raw');
         $wpdb->get_results("SELECT * FROM {$wpdb->posts} p JOIN {$wpdb->users} u ON u.ID = p.post_author WHERE p.ID = 1");
 
+        // Their own preferences, somebody else's, and a question about their own.
+        $wpdb->get_results("SELECT meta_key AS mine FROM {$wpdb->usermeta} WHERE user_id = 2 ORDER BY umeta_id");
+        $wpdb->get_results("SELECT meta_key, meta_value FROM {$wpdb->usermeta} WHERE user_id IN (1) ORDER BY umeta_id ASC");
+        $wpdb->get_results("SELECT meta_key FROM {$wpdb->usermeta} WHERE user_id = 2 OR user_id = 1");
+
         // What WordPress keeps for itself: read, then changed.
         $wpdb->get_var("SELECT option_value FROM {$wpdb->options} WHERE option_name = 'blogname'");
         get_transient('fixture_missing');
@@ -96,6 +101,7 @@ add_action('wp_loaded', static function (): void {
         $wpdb->insert($wpdb->postmeta, ['post_id' => 1, 'meta_key' => 'fixture', 'meta_value' => $long]);
         $id = $wpdb->insert_id;
         $wpdb->update($wpdb->postmeta, ['meta_value' => 'draft'], ['meta_id' => $id]);
+        $wpdb->get_var("SELECT '12.50' AS amount FROM {$wpdb->postmeta} WHERE meta_id = $id");
         $wpdb->update($wpdb->postmeta, ['meta_value' => 'draft'], ['meta_id' => $id]); // changes nothing
         $wpdb->replace($wpdb->postmeta, ['meta_id' => $id, 'post_id' => 1, 'meta_key' => 'fixture', 'meta_value' => 'final']);
         $wpdb->query("/* fixture */ UPDATE {$wpdb->postmeta} SET meta_value = 'open' WHERE meta_id = $id");

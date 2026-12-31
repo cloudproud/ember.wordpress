@@ -13,13 +13,10 @@ use Ember\Config;
  */
 final class Access
 {
-    /** Bytes the producer reads of a text; a longer one only tells that it is there. */
-    private const TEXT = 64;
     private const DEED = '~^((?:[\s(]++|/\*.*?\*/|(?:--|\#)[^\n]*+\n)*+)(select|insert|update|delete|replace)\b~is';
     private const FROM = '~\bfrom[\s(]+(?:`?[^\s`.,;()]++`?\s*\.\s*)?`?([^\s`.,;()]++)~i';
-    /** A long text, wherever it is not within a comment, a name or a short text. */
-    private const LONG = '~(?:/\*.*?\*/|(?:--\s|\#)[^\n]*+|`[^`]*+`|\'(?:[^\'\\\\]|\\\\.|\'\'){0,' . self::TEXT . '}+\'(?!\')|"(?:[^"\\\\]|\\\\.|""){0,'
-        . self::TEXT . '}+"(?!"))(*SKIP)(*FAIL)|\'[^\'\\\\]*+(?:(?:\\\\.|\'\')[^\'\\\\]*+)*+\'|"[^"\\\\]*+(?:(?:\\\\.|"")[^"\\\\]*+)*+"~s';
+    /** All of the condition on the person's own preferences, which WordPress reads in each request; group 1 is the user. */
+    private const PREFERENCES = '~\bwhere\s+`?user_id`?\s*(?:=|in\s*\()\s*\'?([0-9]++)\'?\s*\)?\s*(?:order\s+by\s+[\w`]+(?:\s+asc|\s+desc)?\s*)?;?\s*$~iD';
     /** What WordPress keeps for itself: reading it says nothing about people. */
     private const OWN = ['options', 'terms', 'term_taxonomy', 'term_relationships', 'termmeta', 'sitemeta', 'site', 'blogs', 'blogmeta'];
     private const PLUGINS = ['actionscheduler_actions', 'actionscheduler_claims', 'actionscheduler_groups', 'actionscheduler_logs',
@@ -139,7 +136,10 @@ final class Access
             if ($count === 0) {
                 return; // Nobody saw anything. WordPress asks for so much that is not there that these would fill all 64 places.
             }
-            $rows = self::rows($db);
+            if ($m[1] === $db->usermeta && $this->user > 0 && preg_match(self::PREFERENCES, $sql, $m) && (int) $m[1] === $this->user) {
+                return;
+            }
+            [$rows, $columns] = self::rows($db);
         } else {
             // wpdb itself does not see a write behind a comment.
             $dbh = trim($before) !== '' && $db->dbh instanceof \mysqli ? $db->dbh : null;
@@ -148,40 +148,34 @@ final class Access
                 return; // It changed nothing.
             }
             $id = $deed === 'insert' || $deed === 'replace' ? (int) ($dbh ? $dbh->insert_id : $db->insert_id) : 0;
-            $rows = $id > 0 ? [['id' => $id]] : [];
+            [$rows, $columns] = [$id > 0 ? [['id' => $id]] : [], 0];
         }
-        if (strlen($sql) > self::TEXT) {
-            // A post's text can be larger than all that a request may send.
-            $sql = preg_replace(self::LONG, "'\u{2026}'", $sql) ?? $sql;
-        }
-        $this->client->statement($sql, [], $count, $rows, true);
+        $this->client->statement($sql, [], $count, $rows, true, $columns);
     }
 
-    /** @return array<object|array<string,mixed>> the first rows, with the columns the database gave */
+    /** @return array{array<object|array<string,mixed>>,int} the first rows with the columns the database gave, and how many it gave */
     private static function rows(\wpdb $db): array
     {
         $rows = is_array($db->last_result) ? array_slice($db->last_result, 0, 12) : [];
         if (!$rows) {
-            return [];
+            return [[], 0];
         }
         $result = $db->result;
         if ($result instanceof \mysqli_result) {
             if (count((array) $rows[0]) === $result->field_count && !isset($rows[0]->filter)) {
-                return $rows;
+                return [$rows, $result->field_count];
             }
             $names = array_column($result->fetch_fields(), 'name');
         } else {
             try {
                 $names = (array) $db->get_col_info(); // HyperDB frees the result, and has kept these.
             } catch (\Throwable) {
-                $names = [];
+                return [[], 0];
             }
         }
-        // WordPress adds `filter` to a post, and plugins can add more. Of two columns with one name only one is in the row, and
-        // nothing says of which table.
+        // WordPress adds `filter` to a post, and plugins can add more.
         $columns = array_flip($names);
-        return !$columns || count($columns) < count($names) ? []
-            : array_map(static fn($row): array => array_intersect_key((array) $row, $columns), $rows);
+        return [array_map(static fn($row): array => array_intersect_key((array) $row, $columns), $rows), count($names)];
     }
 
     /** With ALTERNATE_WP_CRON a visitor's request goes on as the cron run. */

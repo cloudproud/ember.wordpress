@@ -185,17 +185,18 @@ which is on.
   super admin. Never the password hash or the key of a password reset;
 - each SQL statement of WordPress and its plugins with the values in it, how many rows it gave or changed, and the first 12
   rows. Of an insert, the new ID. The plugin runs no query and fetches no row of its own. At most 64 statements and 64 KiB count
-  per request;
+  per request; of the statements at most 48 are reads, so that later changes still fit;
 - each question WordPress or a plugin asked about the user's capabilities, such as `edit_post`, with the answer and the table
   of the post, comment, term or user it was about. At most 32 different ones count.
 
-What WordPress reads for itself is skipped: options and transients, terms, the sites of a network, scheduled actions and WooCommerce
-sessions. Changes to them do count, because a visitor who changes a setting is what this is for. Reads that gave nothing and changes
+What WordPress reads for itself is skipped: options and transients, terms, the sites of a network, scheduled actions, WooCommerce
+sessions and all of the signed-in user's own `usermeta`. Changes to them do count, because a visitor who changes a setting, or their own role in
+`usermeta`, is what this is for. Reads that gave nothing and changes
 that changed nothing are left out. Requests of visitors who are not signed in, WP-Cron and WP-CLI send none of this.
 
 **What stays on the host**: every value. The plugin passes them to the local agent, native library or, encrypted, the PHP queue,
 where they are read and thrown away. The sealed event does not have them either. Texts of more than 64 characters never leave your
-PHP process, and of the rows neither do short texts with spaces and values of columns with a [secret name](#redact-values). Other
+PHP process, and of the rows neither do shorter texts, amounts, times and values of columns with a [secret name](#redact-values). Other
 values in the text of a statement do go to the agent on this host, also a short secret.
 
 **What leaves the host**: names of tables, columns and capabilities, how many records, the form of a value (such as a number, a

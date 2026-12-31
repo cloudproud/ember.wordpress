@@ -190,7 +190,7 @@ def who_may_do_what():
     expected = {'ID': '2', 'user_login': 'reader', 'role': 'subscriber', 'user_nicename': 'reader', 'user_status': '0', 'display_name': 'reader'}
     if multisite:
         expected |= {'spam': '0', 'deleted': '0', 'super_admin': False}
-    assert person == expected and not partial, (person, partial)
+    assert person == expected and partial, (person, 'two columns named ID')
     texts = [text for text, _, _ in statements]
     first = {'ID': '1', 'post_author': '1', 'post_title': '\u2026'}
     wanted = [
@@ -200,9 +200,12 @@ def who_may_do_what():
         ('LIMIT 20', 20, None),
         ('SELECT * FROM wp_posts WHERE ID = 1', 1, None),
         ('wp_posts p JOIN wp_users', 1, []),  # two columns named ID
+        ('user_id IN (1)', None, None),
+        ('user_id = 2 OR', None, None),
         ("wp_options", 1, None),
         ("INSERT INTO `wp_postmeta`", 1, None),
         ("UPDATE `wp_postmeta` SET `meta_value` = 'draft'", 1, []),
+        ('AS amount', 1, [{'amount': '\u2026'}]),
         ('REPLACE INTO `wp_postmeta`', 2, None),
         ('/* fixture */ UPDATE', 1, []),
         ('DELETE FROM `wp_postmeta`', 1, []),
@@ -211,10 +214,10 @@ def who_may_do_what():
     ]
     start = next(i for i, text in enumerate(texts) if '/* OBJECT */' in text)
     found = statements[start:start + len(wanted)]
-    for left_out in ('elsewhere', 'flushed', 'missing', 'FOUND_ROWS', 'wp_terms', 'sessions', 'blogname', 'ID = 0'):
+    for left_out in ('elsewhere', 'flushed', 'missing', 'FOUND_ROWS', 'wp_terms', 'sessions', 'blogname', 'ID = 0', 'AS mine'):
         assert not any(left_out in text for text in texts), left_out
     for (part, count, rows), (text, given, got) in zip(wanted, found):
-        assert part in text and given == count and (rows is None or got == rows), (part, count, rows, text, given, got)
+        assert part in text and (count is None or given == count) and (rows is None or got == rows), (part, count, rows, text, given, got)
     results = dict(zip((part for part, _, _ in wanted), (rows for _, _, rows in found)))
     assert len(results['LIMIT 20']) == 12 and len(results['LIMIT 2']) == 2
     assert list(results['COUNT(*)'][0]) == ['posts']
@@ -239,6 +242,7 @@ def who_may_do_what():
     _, event, _ = trace('/?fixture=promote', data={'role': 'contributor'})
     person, statements, _, _ = access(event)
     assert person['role'] == 'subscriber', 'who they were when they came in'
+    assert not any('FROM wp_usermeta WHERE user_id IN (2)' in text for text, _, _ in statements)
     assert any(text.startswith('UPDATE `wp_usermeta`') and count == 1 for text, count, _ in statements)
     _, event, _ = trace('/?fixture=promote', data={'role': 'subscriber'})
     assert access(event)[0]['role'] == 'contributor'
