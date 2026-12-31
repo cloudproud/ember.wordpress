@@ -187,7 +187,7 @@ def who_may_do_what():
     _, event, _ = trace('/?fixture=access')
     assert event[11] == [b'wp:user:2'] and b'private-example' not in event[23][0]
     person, statements, claims, partial = access(event)
-    expected = {'ID': '2', 'user_login': 'reader', 'role': 'subscriber', 'user_nicename': 'reader', 'user_status': '0', 'display_name': 'reader'}
+    expected = {'ID': '2', 'user_login': 'reader', 'role': 'subscriber', 'user_nicename': 'reader', 'user_url': '', 'user_status': '0', 'display_name': 'reader'}
     if multisite:
         expected |= {'spam': '0', 'deleted': '0', 'super_admin': False}
     assert person == expected and partial, (person, 'two columns named ID')
