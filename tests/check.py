@@ -203,6 +203,7 @@ def who_may_do_what():
         ('wp_posts p JOIN wp_users', 1, []),  # two columns named ID
         ('user_id IN (1)', None, None),
         ('user_id = 2 OR', None, None),
+        ("AS none FROM wp_comments WHERE user_id = '2'", 0, []),
         ("wp_options", 1, None),
         ("INSERT INTO `wp_postmeta`", 1, None),
         ("UPDATE `wp_postmeta` SET `meta_value` = 'draft'", 1, []),
